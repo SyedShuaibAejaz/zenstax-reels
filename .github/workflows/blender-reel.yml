@@ -1,0 +1,64 @@
+# Photoreal Blender Reels, rendered headless on free public-repo runners (Blender's own Python module, CPU Cycles).
+# The frames are split across parallel jobs; a final job joins them into one silent MP4 (sound and text are added after).
+name: Blender reel
+on:
+  workflow_dispatch:
+    inputs:
+      scene:
+        description: "Folder under blender/ (holds <scene>.py named like the folder with - as _)"
+        default: "crm-reel"
+      width:
+        default: "1080"
+      samples:
+        default: "40"
+      frames:
+        description: "Last frame (inclusive)"
+        default: "765"
+permissions:
+  contents: read
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        chunk: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install Blender (bpy)
+        run: pip install bpy==5.3.0
+      - name: Render my frames
+        run: |
+          N=24; LAST=${{ inputs.frames }}; per=$(( (LAST + N) / N )); a=$(( ${{ matrix.chunk }} * per )); b=$(( a + per - 1 )); [ $b -gt $LAST ] && b=$LAST
+          echo "frames $a-$b"; mkdir -p out
+          [ $a -le $LAST ] && python blender/${{ inputs.scene }}/$(echo ${{ inputs.scene }} | tr - _).py out ${{ inputs.width }} ${{ inputs.samples }} $a $b 2>&1 | grep -E "^frame|Error|Traceback" || true
+          ls out | wc -l
+      - uses: actions/upload-artifact@v4
+        with:
+          name: frames-${{ matrix.chunk }}
+          path: out/*.png
+          retention-days: 3
+  join:
+    needs: render
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: frames-*
+          path: frames
+          merge-multiple: true
+      - name: Encode
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq ffmpeg >/dev/null
+          ls frames | wc -l
+          ffmpeg -y -loglevel error -framerate 30 -start_number 0 -i frames/%05d.png -c:v libx264 -preset slow -crf 14 -pix_fmt yuv420p -movflags +faststart ${{ inputs.scene }}-silent.mp4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.scene }}-silent
+          path: ${{ inputs.scene }}-silent.mp4
+          retention-days: 14
