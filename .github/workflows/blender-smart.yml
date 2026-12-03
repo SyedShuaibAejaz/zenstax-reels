@@ -1,0 +1,93 @@
+# Smart home photoreal Reel. Poly Haven (CC0) assets are downloaded on the runner at start (never stored in git).
+#   mode=stills: renders check stills (times/width/samples/hdri) and commits the PNGs to media/stills/smart-home
+#   mode=render: renders every frame across parallel jobs, then joins them into one silent MP4 artifact
+name: Blender smart home
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        default: "stills"
+      times:
+        default: "1.0,6.5,11.5,15.5,18.0,20.5,25.0"
+      hdri:
+        default: "rooftop_night"
+      width:
+        default: "540"
+      samples:
+        default: "48"
+permissions:
+  contents: write
+jobs:
+  stills:
+    if: inputs.mode == 'stills'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        hdri: [rooftop_night, modern_buildings_night]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -q bpy==5.3.0
+      - name: Assets
+        run: while read res ids; do python tools/polyhaven.py fetch blender/smart-home/polyhaven $res $ids; done < blender/smart-home/assets.txt
+      - name: Stills
+        run: |
+          cd blender/smart-home && T="${{ inputs.times }}" W=${{ inputs.width }} S=${{ inputs.samples }} OUT=st HDRI=${{ matrix.hdri }} python stills.py 2>&1 | grep -E "rendered|Error|Traceback"
+      - name: Commit stills to media
+        run: |
+          mkdir media && cd media && git init -q && git config user.name "ZenStax media" && git config user.email "autopilot@zenstaxit.net"
+          git remote add origin "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}"
+          git fetch -q origin media && git checkout -q -b media FETCH_HEAD
+          mkdir -p stills/smart-home && cp ../blender/smart-home/st/*.png stills/smart-home/ && git add -A && git commit -q -m "media: smart home stills ${{ matrix.hdri }}"
+          ok=; for i in 1 2 3 4; do git push -q origin HEAD:media && ok=1 && break; sleep $((RANDOM % 10 + 3)); git pull -q --rebase origin media; done; test -n "$ok"
+  render:
+    if: inputs.mode == 'render'
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        chunk: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -q bpy==5.3.0
+      - name: Assets
+        run: while read res ids; do python tools/polyhaven.py fetch blender/smart-home/polyhaven $res $ids; done < blender/smart-home/assets.txt
+      - name: Render my frames
+        run: |
+          N=30; LAST=612; per=$(( (LAST + N) / N )); a=$(( ${{ matrix.chunk }} * per )); b=$(( a + per - 1 )); [ $b -gt $LAST ] && b=$LAST
+          echo "frames $a-$b"; mkdir -p out
+          cd blender/smart-home && HDRI=${{ inputs.hdri }} python smart_home.py ../../out ${{ inputs.width }} ${{ inputs.samples }} $a $b 2>&1 | grep -E "^frame|Error|Traceback" || true
+          ls ../../out | wc -l
+      - uses: actions/upload-artifact@v4
+        with:
+          name: frames-${{ matrix.chunk }}
+          path: out/*.png
+          retention-days: 3
+  join:
+    if: inputs.mode == 'render'
+    needs: render
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: frames-*
+          path: frames
+          merge-multiple: true
+      - run: |
+          sudo apt-get update -q && sudo apt-get install -yq ffmpeg >/dev/null
+          ls frames | wc -l
+          ffmpeg -y -loglevel error -framerate 24 -start_number 0 -i frames/%05d.png -c:v libx264 -preset slow -crf 12 -pix_fmt yuv420p10le -profile:v high10 smart-home-silent.mp4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: smart-home-silent
+          path: smart-home-silent.mp4
+          retention-days: 14
