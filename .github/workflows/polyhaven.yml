@@ -1,0 +1,31 @@
+# Downloads free CC0 assets from Poly Haven into the "media" branch (assets/polyhaven/...), so any machine can git-pull them.
+name: Poly Haven assets
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "catalog or fetch"
+        default: "catalog"
+      res:
+        default: "2k"
+      ids:
+        description: "space-separated asset ids (fetch)"
+        default: ""
+permissions:
+  contents: write
+jobs:
+  get:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: engine
+      - name: Download
+        run: |
+          mkdir media && cd media && git init -q && git config user.name "ZenStax media" && git config user.email "autopilot@zenstaxit.net"
+          git remote add origin "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}"
+          (git fetch -q origin media && git checkout -q -b media FETCH_HEAD) || git checkout -q --orphan media
+          mkdir -p assets/polyhaven
+          if [ "${{ inputs.mode }}" = catalog ]; then python ../engine/tools/polyhaven.py catalog assets/polyhaven/catalog.json
+          else python ../engine/tools/polyhaven.py fetch assets/polyhaven ${{ inputs.res }} ${{ inputs.ids }}; fi
+          git add -A && git commit -q -m "media: poly haven ${{ inputs.mode }} ${{ inputs.ids }}" && for i in 1 2 3; do git push -q origin HEAD:media && break; git pull -q --rebase origin media; done
