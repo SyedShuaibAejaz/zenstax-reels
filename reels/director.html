@@ -499,6 +499,9 @@ async function buildHero() {
   const M = {
     glass: () => BAKE ? new THREE.MeshPhysicalMaterial({ color: 0xbfe9f2, transmission: .85, roughness: .15, thickness: .5, ior: 1.45, metalness: 0, transparent: true, emissive: 0x06b6d4, emissiveIntensity: .05 })
       : new THREE.MeshPhysicalMaterial({ color: 0x9fd8e6, transmission: 0, opacity: .38, roughness: .15, ior: 1.45, metalness: .1, clearcoat: 1, clearcoatRoughness: .1, transparent: true, emissive: 0x06b6d4, emissiveIntensity: .06, depthWrite: false }),
+    // UI slabs: dark smoked glass (#111827 family) with a clear coat, so the room reflection gives a soft sheen and white
+    // text stays high-contrast. Milky transmission glass on an obsidian background reads as a flat grey card.
+    panel: () => new THREE.MeshPhysicalMaterial({ color: 0x0b1220, metalness: .25, roughness: .2, clearcoat: 1, clearcoatRoughness: .05, transparent: true, opacity: .9, emissive: 0x06b6d4, emissiveIntensity: .03, depthWrite: !BAKE ? false : true }),
     metal: () => new THREE.MeshPhysicalMaterial({ color: 0x0f172a, metalness: .8, roughness: .25, clearcoat: .4 }),
     glow: (c = 0x06b6d4, k = 1.8) => new THREE.MeshPhysicalMaterial({ color: c, emissive: c, emissiveIntensity: k, roughness: .4 }),
     edge: (c = 0x06b6d4, o = .9) => new THREE.LineBasicMaterial({ color: c, transparent: true, opacity: o }),
@@ -507,7 +510,7 @@ async function buildHero() {
   const ring = (r, tube, mat) => new THREE.Mesh(new THREE.TorusGeometry(r, tube, 12, 160), mat);
   const builders = {
     core() { const g = new THREE.Group(), live = [];
-      const slab = new THREE.Mesh(new THREE.BoxGeometry(2.6, 1.7, .1), M.glass()); edges(slab, 0x06b6d4, .8); g.add(slab);
+      const slab = new THREE.Mesh(new THREE.BoxGeometry(2.6, 1.7, .1), M.panel()); edges(slab, 0x06b6d4, .7); g.add(slab);
       [[-.85, .45, 1.2], [-.85, .1, .9], [-.85, -.25, 1.4], [.55, -.1, .7]].forEach(([x, y, w], i) => { const b = new THREE.Mesh(new THREE.BoxGeometry(w, .14, .04), M.glow(i === 3 ? 0x10b981 : 0x06b6d4, .9)); b.position.set(x + w / 2, y, .08); g.add(b); live.push(b); });
       const rings = [2.0, 2.35, 2.7].map((r, i) => { const m = ring(r, .012, M.glow(0x06b6d4, 1.2)); m.rotation.set(Math.PI / 2 + (i - 1) * .35, i * .4, 0); g.add(m); return m; });
       const nodes = rings.map((rg, i) => { const n = new THREE.Mesh(new THREE.SphereGeometry(.07, 24, 24), M.glow(i === 1 ? 0x10b981 : 0x06b6d4, 1.8)); rg.add(n); return n; });
@@ -548,7 +551,8 @@ async function buildHero() {
     const b = made[o.hero3d] || (made[o.hero3d] = builders[o.hero3d]()); scene.add(b.g); o.h3 = b;
     const labels = BAKE ? ["", ""] : (o.sc.ui?.items || []).slice(0, o.t1 - o.t0 > 5.6 ? 3 : 2).map((x) => x.label || x);  // ~1s per hold
     o.slabs = labels.map((label, k) => {
-      const grp = new THREE.Group(), slab = new THREE.Mesh(new THREE.BoxGeometry(2.4, 1.32, .08), M.glass()); edges(slab, 0x06b6d4, .7); grp.add(slab);
+      const grp = new THREE.Group(), slab = new THREE.Mesh(new THREE.BoxGeometry(2.4, 1.32, .08), M.panel()); edges(slab, 0x06b6d4, .55); grp.add(slab);
+      const lip = new THREE.Mesh(new THREE.PlaneGeometry(2.0, .012), M.glow(0x06b6d4, 1.6)); lip.position.set(0, .655, .045); grp.add(lip);  // lit top edge
       if (!BAKE) { const ui = new THREE.Mesh(new THREE.PlaneGeometry(2.3, 1.26), new THREE.MeshBasicMaterial({ map: slabText(label, k), transparent: true, depthWrite: false })); ui.position.z = .044; grp.add(ui); }
       grp.position.set(...SPOTS[k]); scene.add(grp); return grp;
     });
