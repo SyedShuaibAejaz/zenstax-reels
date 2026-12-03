@@ -1,6 +1,7 @@
 """One Gemini voice take per line: python tools/voice_lines.py <voice> <lines.json> <out_dir>  (needs GEMINI_API_KEY).
 Same model and direction as reels/make.py's gemini_tts."""
 import base64, json, os, sys, time, urllib.error, urllib.request, wave
+SKIP = {int(x) for x in os.environ.get("SKIP", "").split(",") if x}  # lines already made
 MODEL = "gemini-3.1-flash-tts-preview"
 DIRECTION = ("Read this as a short Instagram voiceover. Sound like a real, friendly person talking to one business "
              "owner: relaxed, warm, confident, conversational, natural pace, with a short natural pause between "
@@ -15,11 +16,13 @@ def tts(text, voice):
 voice, lines, out = sys.argv[1], json.load(open(sys.argv[2])), sys.argv[3]
 os.makedirs(out, exist_ok=True)
 for i, text in enumerate(lines):
+    if i in SKIP: continue
+    if i: time.sleep(22)  # free tier allows only a few requests a minute
     for k in range(5):
         try:
             pcm = tts(text, voice); break
         except (urllib.error.HTTPError, urllib.error.URLError, KeyError) as e:
-            print(f"line {i}: {e}"); time.sleep(15 * (k + 1))
+            print(f"line {i}: {e}"); time.sleep(30 * (k + 1))
     else:
         raise SystemExit(f"line {i} failed")
     with wave.open(os.path.join(out, f"{i:02d}.wav"), "wb") as w:

@@ -5,6 +5,7 @@ name: Reels autopilot
 on:
   schedule:
     - cron: "23 1 * * *"   # 05:23 Dubai every day (a day that already has a Reel is skipped)
+    - cron: "23 8 * * *"   # 12:23 Dubai: retry after the Gemini free-tier daily quota resets (skipped if 05:23 made it)
   workflow_dispatch:
     inputs:
       date:
