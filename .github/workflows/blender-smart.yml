@@ -25,7 +25,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        hdri: [rooftop_night, modern_buildings_night]
+        hdri: [city3d]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -52,7 +52,7 @@ jobs:
       fail-fast: false
       max-parallel: 20
       matrix:
-        chunk: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29]
+        chunk: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -63,7 +63,7 @@ jobs:
         run: while read res ids; do python tools/polyhaven.py fetch blender/smart-home/polyhaven $res $ids; done < blender/smart-home/assets.txt
       - name: Render my frames
         run: |
-          N=30; LAST=612; per=$(( (LAST + N) / N )); a=$(( ${{ matrix.chunk }} * per )); b=$(( a + per - 1 )); [ $b -gt $LAST ] && b=$LAST
+          N=20; LAST=612; per=$(( (LAST + N) / N )); a=$(( ${{ matrix.chunk }} * per )); b=$(( a + per - 1 )); [ $b -gt $LAST ] && b=$LAST
           echo "frames $a-$b"; mkdir -p out
           cd blender/smart-home && HDRI=${{ inputs.hdri }} python smart_home.py ../../out ${{ inputs.width }} ${{ inputs.samples }} $a $b 2>&1 | grep -E "^frame|Error|Traceback" || true
           ls ../../out | wc -l

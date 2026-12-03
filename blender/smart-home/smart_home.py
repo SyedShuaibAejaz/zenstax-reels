@@ -100,12 +100,66 @@ def import_model(name, loc, rot_z=0.0, keep=None, scale=1.0):
     g.location = loc; g.rotation_euler.z = rot_z; g.scale = (scale,) * 3
     return g
 
-# ------------------------------------------------------------------ world: a real night city
+# ------------------------------------------------------------------ world: blue-hour sky and a 3D city 130 m below
 world = bpy.data.worlds.new("night"); sc.world = world; world.use_nodes = True; W = world.node_tree.nodes; WL = world.node_tree.links
-env = W.new("ShaderNodeTexEnvironment"); env.image = bpy.data.images.load(os.path.join(PH, "hdri", os.environ.get("HDRI", "rooftop_night") + ".hdr"))
-wtc = W.new("ShaderNodeTexCoord"); wmp = W.new("ShaderNodeMapping"); wmp.inputs["Rotation"].default_value = (0, 0, math.radians(float(os.environ.get("HDRI_ROT", "200"))))
-WL.new(wtc.outputs["Generated"], wmp.inputs["Vector"]); WL.new(wmp.outputs["Vector"], env.inputs["Vector"]); WL.new(env.outputs["Color"], W["Background"].inputs["Color"])
-W["Background"].inputs["Strength"].default_value = 1.4
+wtc = W.new("ShaderNodeTexCoord"); sep = W.new("ShaderNodeSeparateXYZ"); WL.new(wtc.outputs["Generated"], sep.inputs[0])
+ramp = W.new("ShaderNodeValToRGB"); el = ramp.color_ramp.elements
+el[0].position = 0.5; el[0].color = (0.09, 0.05, 0.05, 1); el[1].position = 0.75; el[1].color = (0.004, 0.008, 0.03, 1)
+mid = el.new(0.54); mid.color = (0.05, 0.04, 0.08, 1)
+WL.new(sep.outputs["Z"], ramp.inputs["Fac"]); WL.new(ramp.outputs["Color"], W["Background"].inputs["Color"])
+W["Background"].inputs["Strength"].default_value = 1.0
+import random
+rnd = random.Random(11)
+CITY_Z = -130.0
+tow_m, N, L, p = new_mat("tower"); p.inputs["Base Color"].default_value = (0.012, 0.014, 0.02, 1); p.inputs["Roughness"].default_value = 0.25; p.inputs["Metallic"].default_value = 0.6
+oc = N.new("ShaderNodeTexCoord"); oi = N.new("ShaderNodeObjectInfo")
+br = N.new("ShaderNodeTexBrick"); br.inputs["Scale"].default_value = 1.0; br.inputs["Mortar Size"].default_value = 0.5; br.inputs["Brick Width"].default_value = 1.7; br.inputs["Row Height"].default_value = 3.5
+br.offset = 0.0; br.squash = 1.0
+N_ = N.new("ShaderNodeTexNoise"); N_.inputs["Scale"].default_value = 0.04
+vmap = N.new("ShaderNodeMapping"); L.new(oc.outputs["Object"], vmap.inputs["Vector"])
+sx_ = N.new("ShaderNodeSeparateXYZ"); L.new(vmap.outputs["Vector"], sx_.inputs[0]); ad = N.new("ShaderNodeMath"); ad.operation = "ADD"
+L.new(sx_.outputs["X"], ad.inputs[0]); L.new(sx_.outputs["Y"], ad.inputs[1]); cx = N.new("ShaderNodeCombineXYZ")
+L.new(ad.outputs[0], cx.inputs["X"]); L.new(sx_.outputs["Z"], cx.inputs["Y"]); L.new(cx.outputs[0], br.inputs["Vector"])  # across the facade, up the floors
+L.new(vmap.outputs["Vector"], N_.inputs["Vector"])
+br.inputs["Color1"].default_value = (0, 0, 0, 1); br.inputs["Color2"].default_value = (1, 1, 1, 1); br.inputs["Bias"].default_value = 0.0
+bw = N.new("ShaderNodeRGBToBW"); L.new(br.outputs["Color"], bw.inputs[0])
+nmix = N.new("ShaderNodeMath"); nmix.operation = "ADD"; L.new(bw.outputs[0], nmix.inputs[0]); nm2 = N.new("ShaderNodeMath"); nm2.operation = "MULTIPLY"; nm2.inputs[1].default_value = 0.25
+L.new(N_.outputs["Fac"], nm2.inputs[0]); L.new(nm2.outputs[0], nmix.inputs[1])
+lit = N.new("ShaderNodeMath"); lit.operation = "GREATER_THAN"; lit.inputs[1].default_value = 0.9; L.new(nmix.outputs[0], lit.inputs[0])
+win = N.new("ShaderNodeMath"); win.operation = "MULTIPLY"; L.new(br.outputs["Fac"], win.inputs[0]); L.new(lit.outputs[0], win.inputs[1])
+inv = N.new("ShaderNodeMath"); inv.operation = "SUBTRACT"; inv.inputs[0].default_value = 1.0; L.new(br.outputs["Fac"], inv.inputs[1])
+mask = N.new("ShaderNodeMath"); mask.operation = "MULTIPLY"; L.new(inv.outputs[0], mask.inputs[0]); L.new(lit.outputs[0], mask.inputs[1])
+hue = N.new("ShaderNodeValToRGB"); he = hue.color_ramp.elements; he[0].color = (1.0, 0.72, 0.42, 1); he[1].color = (0.75, 0.88, 1.0, 1); L.new(oi.outputs["Random"], hue.inputs["Fac"])
+L.new(hue.outputs["Color"], p.inputs["Emission Color"])
+vary = N.new("ShaderNodeMath"); vary.operation = "MULTIPLY_ADD"; L.new(bw.outputs[0], vary.inputs[0]); vary.inputs[1].default_value = 1.6; vary.inputs[2].default_value = 0.25
+es0 = N.new("ShaderNodeMath"); es0.operation = "MULTIPLY"; L.new(mask.outputs[0], es0.inputs[0]); L.new(vary.outputs[0], es0.inputs[1])
+es = N.new("ShaderNodeMath"); es.operation = "MULTIPLY"; es.inputs[1].default_value = 1.6; L.new(es0.outputs[0], es.inputs[0]); L.new(es.outputs[0], p.inputs["Emission Strength"])
+def add_haze(N, L, p, col=(0.16, 0.11, 0.12), k=1300.0, gain=0.7):
+    """Atmospheric perspective: distant surfaces fade into a warm city haze."""
+    cdn = N.new("ShaderNodeCameraData"); dv = N.new("ShaderNodeMath"); dv.operation = "DIVIDE"; dv.inputs[1].default_value = -k
+    L.new(cdn.outputs["View Distance"], dv.inputs[0]); ex = N.new("ShaderNodeMath"); ex.operation = "EXPONENT"; L.new(dv.outputs[0], ex.inputs[0])
+    om = N.new("ShaderNodeMath"); om.operation = "SUBTRACT"; om.inputs[0].default_value = 1.0; L.new(ex.outputs[0], om.inputs[1])
+    he = N.new("ShaderNodeEmission"); he.inputs["Color"].default_value = (*col, 1); g = N.new("ShaderNodeMath"); g.operation = "MULTIPLY"; g.inputs[1].default_value = gain
+    L.new(om.outputs[0], g.inputs[0]); L.new(g.outputs[0], he.inputs["Strength"])
+    fade = N.new("ShaderNodeMixShader"); L.new(om.outputs[0], fade.inputs[0]); L.new(p.outputs[0], fade.inputs[1]); L.new(he.outputs[0], fade.inputs[2])
+    L.new(fade.outputs[0], N["Material Output"].inputs["Surface"])
+add_haze(N, L, p)
+accent_m, accent_e = emitter("tower_accent", (0.4, 0.85, 1.0), 25.0)
+for i in range(260):
+    ang = math.radians(rnd.uniform(-75, 75)); r = rnd.uniform(480, 2600)
+    if abs(ang) < math.radians(22) and r < 650: r += 500  # keep a clear corridor straight out of the window
+    x, y = math.sin(ang) * r, 3.0 + math.cos(ang) * r
+    h = rnd.choice([rnd.uniform(30, 120)] * 6 + [rnd.uniform(120, 260)] * 3 + [rnd.uniform(260, 380)])
+    w, d = rnd.uniform(18, 55), rnd.uniform(18, 55)
+    o = box(f"tw{i}", (w, d, h), (x, y, CITY_Z + h / 2), tow_m)
+    if rnd.random() < 0.12: box(f"twa{i}", (0.8, 0.8, h * 0.9), (x + w / 2, y - d / 2, CITY_Z + h * 0.45), accent_m)
+gnd_m, N, L, p = new_mat("streets"); p.inputs["Base Color"].default_value = (0.01, 0.01, 0.012, 1)
+vc = N.new("ShaderNodeTexCoord"); vo = N.new("ShaderNodeTexVoronoi"); vo.inputs["Scale"].default_value = 0.012; vo.feature = "DISTANCE_TO_EDGE"
+L.new(vc.outputs["Object"], vo.inputs["Vector"]); st = N.new("ShaderNodeMath"); st.operation = "LESS_THAN"; st.inputs[1].default_value = 0.0018; L.new(vo.outputs["Distance"], st.inputs[0])
+p.inputs["Emission Color"].default_value = (1.0, 0.6, 0.3, 1); sm = N.new("ShaderNodeMath"); sm.operation = "MULTIPLY"; sm.inputs[1].default_value = 4.0
+L.new(st.outputs[0], sm.inputs[0]); L.new(sm.outputs[0], p.inputs["Emission Strength"]); sm.inputs[1].default_value = 2.0
+add_haze(N, L, p, k=900.0, gain=0.5)
+plane("streets", 4000, 4000, (0, 1500, CITY_Z), gnd_m)
 
 # ------------------------------------------------------------------ the room (6.4 x 5.8 m, 2.9 m ceiling)
 RX, RY0, RY1, RH = 3.2, -2.8, 3.0, 2.9
@@ -192,11 +246,14 @@ cf = link(bpy.data.objects.new("cove_fillO", cove_fill)); cf.location = (0, 0.1,
 
 # ------------------------------------------------------------------ AC and the wall panel (right wall)
 plastic = simple("ac_plastic", (0.9, 0.9, 0.9), 0.35, Coat_Weight=0.3)
-acx, acy, acz = RX - 0.12, 0.6, 2.42
+acx, acy, acz = RX - 0.12, 0.6, 2.28
 box("ac_body", (0.23, 0.98, 0.31), (acx, acy, acz), plastic, bevel=0.03)
 flap = box("ac_flap", (0.012, 0.9, 0.075), (0, 0, 0), plastic, bevel=0.004)
 flap_piv = link(bpy.data.objects.new("flap_pivot", None)); flap_piv.location = (acx - 0.11, acy, acz - 0.13); flap.parent = flap_piv; flap.location = (0, 0, -0.035)
-led_m, led_e = emitter("ac_led", (0.3, 0.85, 1.0)); box("ac_led", (0.002, 0.03, 0.008), (acx - 0.116, acy + 0.36, acz - 0.06), led_m)
+led_m, led_e = emitter("ac_led", (0.3, 0.85, 1.0)); box("ac_led", (0.002, 0.06, 0.018), (acx - 0.117, acy + 0.33, acz - 0.04), led_m)
+grille = simple("ac_grille", (0.55, 0.56, 0.58), 0.5)
+for k in range(9): box(f"ac_slat{k}", (0.004, 0.86, 0.004), (acx - 0.116, acy, acz + 0.11 - k * 0.012), grille)
+box("ac_shadowline", (0.003, 0.96, 0.006), (acx - 0.117, acy, acz - 0.095), grille)
 panel_body = simple("panel_body", (0.06, 0.06, 0.065), 0.3, 0.2, Coat_Weight=1.0)
 tx, ty, tz = RX - 0.006, -1.45, 1.35
 box("thermo_body", (0.012, 0.09, 0.132), (tx, ty, tz), panel_body, bevel=0.004)
@@ -267,8 +324,8 @@ POSES = [
     (12.9, (1.05, -1.3, 1.42), (-1.6, 1.9, 1.55), 4.0, 30),
     (13.6, (0.65, 0.05, 1.42), (0.1, 3.0, 1.45), 4.0, 32),
     (16.8, (0.75, 0.35, 1.55), (0.25, 3.0, 1.62), 4.0, 32),
-    (17.7, (1.55, 0.05, 1.85), (RX, acy, acz), 4.0, 42),
-    (18.9, (1.62, -0.02, 1.8), (RX, acy, acz - 0.05), 4.0, 42),
+    (17.7, (0.55, -0.25, 1.62), (RX, acy, acz - 0.3), 4.0, 30),
+    (18.9, (0.68, -0.38, 1.6), (RX, acy, acz - 0.35), 4.0, 30),
     (19.8, (1.95, -0.85, 1.5), (RX, ty, tz), 2.8, 58),
     (21.1, (2.1, -1.05, 1.45), (RX, ty, tz), 2.8, 58),
     (25.5, (2.55, -2.5, 1.72), (-0.9, 1.3, 0.85), 4.0, 26),
