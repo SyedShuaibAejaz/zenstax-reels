@@ -60,7 +60,18 @@ jobs:
           git config user.email "autopilot@zenstaxit.net"
           git add scripts/reels/scripts scripts/reels/rotation.json scripts/reels/voiceovers scripts/reels/footage/index.json public/reels
           git commit -q -m "Reels autopilot: ${{ steps.make.outputs.slug }}"
-          for i in 1 2 3; do git pull --rebase -q origin main && git push -q origin HEAD:main && break; sleep 10; done
+          # the renderer copied in from this repo is left unstaged on purpose: drop it before rebasing, and fail the job
+          # (so nothing gets scheduled) if the Reel never reaches the CRM
+          git checkout -- . && git clean -fdq scripts/reels
+          ok=; for i in 1 2 3 4 5; do git pull --rebase -q origin main && git push -q origin HEAD:main && ok=1 && break; sleep $((RANDOM % 15 + 5)); done
+          test -n "$ok"
+      - name: Keep a copy of the video
+        if: always() && steps.make.outputs.slug != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: reel-${{ steps.make.outputs.slug }}
+          path: crm/public/reels/${{ steps.make.outputs.slug }}.*
+          retention-days: 14
       - name: Schedule it
         if: steps.make.outputs.slug != ''
         working-directory: crm
