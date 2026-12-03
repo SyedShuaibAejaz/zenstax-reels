@@ -1,0 +1,386 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  /* Fonts are injected by render.mjs as base64 @font-face rules. */
+  :root { --navy: #071B31; --card: #0E2A47; --card2: #12355A; --line: rgba(255,255,255,.09); --orange: #FF7A1A; --soft: #FFB37A; --red: #FF4D4D; --green: #2BD97C; }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 1080px; height: 1920px; overflow: hidden; background: var(--navy); }
+  body { font-family: Inter, Arial, sans-serif; color: #fff; position: relative; }
+  .grid { position: absolute; inset: -80px; background-image:
+      linear-gradient(rgba(255,255,255,.045) 2px, transparent 2px),
+      linear-gradient(90deg, rgba(255,255,255,.045) 2px, transparent 2px);
+    background-size: 72px 72px; }
+  .glow { position: absolute; width: 1300px; height: 1300px; border-radius: 50%;
+    background: radial-gradient(circle, rgba(255,122,26,.30), rgba(255,122,26,0) 62%); top: -560px; right: -560px; }
+  .glow2 { position: absolute; width: 1100px; height: 1100px; border-radius: 50%;
+    background: radial-gradient(circle, rgba(37,99,235,.20), rgba(37,99,235,0) 60%); bottom: -480px; left: -520px; }
+  .progress { position: absolute; top: 64px; left: 70px; right: 70px; display: flex; gap: 10px; z-index: 5; }
+  .progress i { flex: 1; height: 8px; border-radius: 4px; background: rgba(255,255,255,.18); overflow: hidden; position: relative; }
+  .progress i b { position: absolute; inset: 0; background: var(--orange); transform-origin: left; transform: scaleX(0); }
+  header { position: absolute; top: 108px; left: 70px; right: 70px; display: flex; align-items: center; justify-content: space-between; z-index: 5; }
+  .brand { display: flex; align-items: center; gap: 20px; font: 700 42px Montserrat; }
+  .brand img { width: 72px; height: 72px; border-radius: 16px; }
+  .brand span { color: var(--orange); }
+  .count { font: 600 32px Montserrat; color: rgba(255,255,255,.55); letter-spacing: 2px; }
+  footer { position: absolute; bottom: 92px; left: 70px; right: 70px; display: flex; justify-content: space-between; font: 500 32px Inter; color: rgba(255,255,255,.5); z-index: 5; }
+  .stripe { position: absolute; bottom: 0; left: 0; right: 0; height: 18px; display: flex; z-index: 5; }
+  .stripe i { height: 100%; }
+
+  .scene { position: absolute; inset: 0; opacity: 0; }
+  .stage { position: absolute; left: 70px; right: 70px; top: 230px; height: 800px; display: flex; align-items: center; justify-content: center; }
+  .copy { position: absolute; left: 70px; right: 70px; top: 1070px; }
+  .chip { display: inline-flex; align-items: center; gap: 14px; background: rgba(255,122,26,.14); color: var(--soft); border: 2px solid rgba(255,122,26,.35);
+    font: 600 30px Inter; letter-spacing: 5px; text-transform: uppercase; padding: 12px 24px; border-radius: 999px; margin-bottom: 30px; }
+  .chip.red { background: rgba(255,77,77,.14); color: #FF9C9C; border-color: rgba(255,77,77,.4); }
+  .title { font: 700 96px/1.06 Montserrat; letter-spacing: -2px; }
+  .title.md { font-size: 84px; } .title.sm { font-size: 74px; }
+  .w { display: inline-block; }
+  .w.hi { color: var(--orange); }
+  .btn { margin-top: 40px; display: inline-block; background: var(--orange); color: var(--navy); font: 700 52px Montserrat; padding: 32px 56px; border-radius: 28px; }
+
+  /* Captions that follow the voice. */
+  .caps { position: absolute; left: 70px; right: 70px; top: 1500px; height: 190px; z-index: 4; }
+  .phrase { position: absolute; inset: 0; display: flex; flex-wrap: wrap; align-content: center; justify-content: center; gap: 0 20px; opacity: 0; }
+  .cw { font: 700 58px/1.25 Montserrat; color: rgba(255,255,255,.92); display: inline-block; text-shadow: 0 4px 18px rgba(0,0,0,.45); }
+
+  /* Visual building blocks. */
+  .card { background: var(--card); border: 2px solid var(--line); border-radius: 40px; box-shadow: 0 40px 80px rgba(0,0,0,.35); }
+  .tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 22px; width: 900px; }
+  .tile { position: relative; height: 330px; border-radius: 26px; overflow: hidden; background: #0B2238; border: 2px solid var(--line); }
+  .tile svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .tile .lab { position: absolute; left: 20px; top: 16px; font: 600 24px Inter; color: rgba(255,255,255,.75); letter-spacing: 2px; }
+  .tile .ts { position: absolute; right: 20px; bottom: 14px; font: 500 22px Inter; color: rgba(255,255,255,.6); }
+  .rec { position: absolute; right: 20px; top: 18px; display: flex; align-items: center; gap: 8px; font: 700 22px Inter; color: #fff; }
+  .rec i { width: 16px; height: 16px; border-radius: 50%; background: var(--red); display: block; }
+  .static { position: absolute; inset: -60px; opacity: 0; background-size: 256px 256px; }
+  .nosig { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font: 700 40px Montserrat; letter-spacing: 4px; opacity: 0; color: #fff; }
+  .nosig b { background: rgba(7,27,49,.85); padding: 12px 22px; border-radius: 14px; border: 2px solid var(--red); }
+  .scan { position: absolute; left: 0; right: 0; height: 120px; background: linear-gradient(rgba(255,255,255,0), rgba(255,255,255,.06), rgba(255,255,255,0)); top: -120px; }
+
+  .drive { width: 860px; padding: 56px; }
+  .drive .row { display: flex; align-items: center; gap: 30px; }
+  .hdd { width: 150px; height: 150px; border-radius: 30px; background: var(--card2); display: grid; place-items: center; border: 2px solid var(--line); }
+  .drive h3 { font: 700 46px Montserrat; } .drive p { font: 500 32px Inter; color: rgba(255,255,255,.6); margin-top: 6px; }
+  .bar { margin-top: 50px; height: 64px; border-radius: 32px; background: rgba(255,255,255,.08); overflow: hidden; }
+  .bar b { display: block; height: 100%; width: 100%; border-radius: 32px; background: linear-gradient(90deg, var(--orange), var(--red)); transform-origin: left; transform: scaleX(.2); }
+  .pct { margin-top: 30px; display: flex; justify-content: space-between; font: 700 64px Montserrat; }
+  .pct span:last-child { color: var(--red); font-size: 40px; align-self: center; opacity: 0; }
+  .toast { position: absolute; bottom: 30px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 22px; background: #fff; color: var(--navy);
+    font: 600 36px Inter; padding: 26px 36px; border-radius: 26px; white-space: nowrap; box-shadow: 0 30px 60px rgba(0,0,0,.4); opacity: 0; }
+  .toast i { width: 46px; height: 46px; border-radius: 50%; background: var(--red); color: #fff; display: grid; place-items: center; font: 800 30px Montserrat; font-style: normal; }
+
+  .clockwrap { display: flex; flex-direction: column; gap: 30px; width: 900px; }
+  .clockrow { display: flex; align-items: center; justify-content: space-between; padding: 40px 50px; }
+  .clockrow small { font: 600 30px Inter; color: rgba(255,255,255,.6); letter-spacing: 3px; text-transform: uppercase; display: block; margin-bottom: 10px; }
+  .clockrow strong { font: 700 62px Montserrat; letter-spacing: 1px; font-variant-numeric: tabular-nums; display: inline-block; }
+  .clockrow.bad strong { color: var(--red); }
+  .clockrow.good strong { color: var(--green); }
+  .badge { width: 90px; height: 90px; border-radius: 50%; display: grid; place-items: center; font: 800 52px Montserrat; flex: none; }
+  .bad .badge { background: rgba(255,77,77,.16); color: var(--red); }
+  .good .badge { background: rgba(43,217,124,.16); color: var(--green); }
+
+  .checks { width: 900px; display: flex; flex-direction: column; gap: 26px; }
+  .check { display: flex; align-items: center; gap: 34px; padding: 38px 44px; font: 600 50px/1.2 Inter; }
+  .box { flex: none; width: 84px; height: 84px; border-radius: 22px; border: 4px solid rgba(255,255,255,.3); position: relative; }
+  .box b { position: absolute; inset: -4px; border-radius: 22px; background: var(--orange); display: grid; place-items: center; color: var(--navy); font: 800 52px Montserrat; transform: scale(0); }
+
+  .camwrap { position: relative; width: 900px; height: 780px; }
+  .cone { position: absolute; left: 210px; top: 245px; width: 0; height: 0; border-left: 420px solid transparent; border-right: 420px solid transparent;
+    border-top: 500px solid rgba(255,122,26,.13); transform-origin: 50% 0; filter: blur(8px); }
+  .cam { position: absolute; left: 140px; top: 120px; transform-origin: 220px 30px; }
+
+  .phone { width: 640px; height: 780px; border-radius: 70px; background: #0A1F35; border: 4px solid rgba(255,255,255,.14); padding: 40px 34px; position: relative; overflow: hidden; }
+  .phone .top { display: flex; align-items: center; gap: 22px; padding-bottom: 26px; border-bottom: 2px solid var(--line); }
+  .ava { width: 84px; height: 84px; border-radius: 50%; background: var(--orange); display: grid; place-items: center; overflow: hidden; }
+  .ava img { width: 100%; height: 100%; }
+  .phone .top h4 { font: 700 36px Montserrat; } .phone .top p { font: 500 26px Inter; color: rgba(255,255,255,.55); }
+  .msgs { display: flex; flex-direction: column; gap: 20px; padding-top: 30px; }
+  .bub { max-width: 82%; padding: 24px 30px; border-radius: 34px; font: 500 34px/1.3 Inter; opacity: 0; }
+  .bub.in { background: #1B3D63; align-self: flex-start; border-bottom-left-radius: 10px; }
+  .bub.out { background: var(--orange); color: var(--navy); align-self: flex-end; border-bottom-right-radius: 10px; font-weight: 600; }
+  .seen { align-self: flex-end; font: 500 26px Inter; color: rgba(255,255,255,.5); opacity: 0; }
+  .typing { position: absolute; left: 34px; right: 34px; bottom: 40px; height: 100px; border-radius: 50px; background: #1B3D63; display: flex; align-items: center; padding: 0 36px; font: 600 38px Inter; }
+  .caret { display: inline-block; width: 4px; height: 44px; background: #fff; margin-left: 4px; }
+
+  .wifi { position: relative; width: 900px; padding: 60px; display: flex; flex-direction: column; align-items: center; }
+  .wifi svg { width: 440px; height: 340px; }
+  .speed { font: 700 110px Montserrat; margin-top: 10px; font-variant-numeric: tabular-nums; }
+  .speed small { font: 600 44px Inter; color: rgba(255,255,255,.6); margin-left: 12px; }
+
+  .bigstat { font: 700 330px/1 Montserrat; color: var(--orange); letter-spacing: -12px; }
+  .ring { position: absolute; width: 760px; height: 760px; border-radius: 50%; border: 3px dashed rgba(255,122,26,.35); }
+</style>
+</head>
+<body>
+  <div class="grid" id="bggrid"></div><div class="glow"></div><div class="glow2"></div>
+  <div class="progress" id="progress"></div>
+  <header><div class="brand"><img id="logo" alt=""><div>Zen<span>Stax</span></div></div><div class="count" id="count"></div></header>
+  <div id="scenes"></div>
+  <div class="caps" id="caps"></div>
+  <footer><div>@zenstaxit</div><div>zenstaxit.net</div></footer>
+  <div class="stripe"><i style="width:55%;background:#FF7A1A"></i><i style="width:12%;background:#FFB37A"></i><i style="width:33%;background:#123456"></i></div>
+<script>
+/*
+ * window.REEL = { logo, scenes: [{ type, visual?, dur, kicker?, title, number?, items?, button?, words?: [{w, s, e}] }] }
+ * Everything is driven by setTime(ms): Web Animations are paused and seeked, and "tickers" update
+ * text that can't be keyframed (counters, typing, clocks). So every frame is exact.
+ */
+const ease = "cubic-bezier(.2,.8,.2,1)";
+const pop = "cubic-bezier(.34,1.56,.64,1)";
+const anims = [], tickers = [];
+const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;");
+const clamp = (x) => Math.max(0, Math.min(1, x));
+const smooth = (x) => { x = clamp(x); return x * x * (3 - 2 * x); };
+
+function anim(el, frames, start, dur, opts = {}) {
+  if (!el) return;
+  const a = el.animate(frames, { duration: dur, delay: start, fill: opts.fill || "both", easing: opts.easing || ease, iterations: opts.iterations || 1 });
+  a.pause();
+  anims.push(a);
+}
+const tick = (fn) => tickers.push(fn);
+
+function words(text) {
+  // *word* = orange. Each word animates in on its own; punctuation sticks to the word before it.
+  const out = [];
+  text.split(/(\*[^*]+\*)/g).filter(Boolean).forEach((part) => {
+    const hi = part.startsWith("*") && part.endsWith("*");
+    (hi ? part.slice(1, -1) : part).split(/\s+/).filter(Boolean).forEach((w) => {
+      if (/^[.,!?;:)]+$/.test(w) && out.length) out[out.length - 1].text += w;
+      else out.push({ text: w, hi });
+    });
+  });
+  return out.map((w) => `<span class="w${w.hi ? " hi" : ""}">${esc(w.text)}</span>`).join(" ");
+}
+
+// Static noise texture for "camera lost" moments.
+const noise = (() => {
+  const c = document.createElement("canvas"); c.width = c.height = 256;
+  const g = c.getContext("2d"), d = g.createImageData(256, 256);
+  let s = 1234567;
+  for (let i = 0; i < d.data.length; i += 4) { s = (s * 1103515245 + 12345) & 0x7fffffff; const v = (s >> 8) % 256; d.data[i] = d.data[i + 1] = d.data[i + 2] = v; d.data[i + 3] = 255; }
+  g.putImageData(d, 0, 0); return c.toDataURL();
+})();
+
+const ROOMS = [
+  // Little security-camera views: office, warehouse, reception, corridor.
+  `<svg viewBox="0 0 400 300" preserveAspectRatio="xMidYMid slice"><polygon points="0,300 400,300 300,170 100,170" fill="#13365A"/><rect x="100" y="40" width="200" height="130" fill="#123456"/>
+   <rect x="140" y="70" width="50" height="40" rx="4" fill="#1E4A78"/><rect x="215" y="70" width="50" height="40" rx="4" fill="#1E4A78"/>
+   <rect x="120" y="200" width="160" height="22" rx="6" fill="#2A5A8C"/><rect x="135" y="222" width="10" height="45" fill="#2A5A8C"/><rect x="255" y="222" width="10" height="45" fill="#2A5A8C"/>
+   <rect x="175" y="176" width="50" height="26" rx="4" fill="#3A6EA5"/><circle cx="330" cy="240" r="22" fill="#FF7A1A" opacity=".55"/></svg>`,
+  `<svg viewBox="0 0 400 300" preserveAspectRatio="xMidYMid slice"><polygon points="0,300 400,300 330,160 70,160" fill="#0F2D4C"/><rect x="70" y="30" width="260" height="130" fill="#123456"/>
+   ${[0,1,2].map(r=>[0,1,2,3].map(c=>`<rect x="${85+c*60}" y="${45+r*38}" width="50" height="30" rx="3" fill="${(r+c)%3?'#2A5A8C':'#FF7A1A'}" opacity="${(r+c)%3?.9:.55}"/>`).join("")).join("")}
+   <rect x="160" y="210" width="80" height="50" rx="4" fill="#3A6EA5"/><rect x="250" y="225" width="50" height="35" rx="4" fill="#2A5A8C"/></svg>`,
+  `<svg viewBox="0 0 400 300" preserveAspectRatio="xMidYMid slice"><polygon points="0,300 400,300 320,175 80,175" fill="#10304F"/><rect x="80" y="40" width="240" height="135" fill="#123456"/>
+   <rect x="170" y="60" width="60" height="115" rx="4" fill="#0B2238"/><circle cx="220" cy="120" r="4" fill="#FF7A1A"/>
+   <rect x="90" y="190" width="220" height="40" rx="10" fill="#2A5A8C"/><circle cx="290" cy="150" r="16" fill="#3A6EA5"/></svg>`,
+  `<svg viewBox="0 0 400 300" preserveAspectRatio="xMidYMid slice"><polygon points="0,300 400,300 240,150 160,150" fill="#10304F"/><polygon points="0,0 160,90 160,150 0,300" fill="#0E2A47"/><polygon points="400,0 240,90 240,150 400,300" fill="#0E2A47"/>
+   <rect x="160" y="90" width="80" height="60" fill="#1E4A78"/><rect x="40" y="110" width="40" height="110" fill="#123456"/><rect x="320" y="110" width="40" height="110" fill="#123456"/></svg>`,
+];
+
+/* ---------- Visuals: each returns markup and wires its own animation from scene time t0. ---------- */
+const VISUALS = {
+  camera(el, t0, dur) {
+    el.innerHTML = `<div class="camwrap">
+      <svg class="cam" width="440" height="260" viewBox="0 0 440 260" style="overflow:visible">
+        <defs><linearGradient id="beam" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FF7A1A" stop-opacity=".45"/><stop offset="1" stop-color="#FF7A1A" stop-opacity="0"/></linearGradient></defs>
+        <polygon points="425,125 760,330 470,620" fill="url(#beam)"/>
+        <rect x="190" y="0" width="60" height="70" rx="12" fill="#1E4A78"/>
+        <rect x="20" y="60" width="380" height="130" rx="40" fill="#E9EEF5"/>
+        <rect x="20" y="60" width="380" height="40" rx="20" fill="#FFFFFF"/>
+        <rect x="380" y="80" width="50" height="90" rx="18" fill="#C9D3E0"/>
+        <circle cx="400" cy="125" r="26" fill="#0B2238"/><circle cx="400" cy="125" r="13" fill="#1E4A78"/><circle cx="405" cy="119" r="5" fill="#9CC3FF"/>
+        <circle class="led" cx="70" cy="125" r="13" fill="#FF4D4D"/>
+      </svg>
+      <div class="rec" style="left:360px;top:660px;right:auto;font-size:40px"><i style="width:26px;height:26px"></i>REC</div></div>`;
+    const cam = el.querySelector(".cam");
+    anim(el.firstChild, [{ opacity: 0, transform: "scale(.85)" }, { opacity: 1, transform: "scale(1)" }], t0, 700, { easing: pop });
+    anim(cam, [{ transform: "rotate(-7deg)" }, { transform: "rotate(7deg)" }, { transform: "rotate(-7deg)" }], t0, 4000, { easing: "ease-in-out", iterations: 4 });
+    el.querySelectorAll(".led, .rec i").forEach((l) => anim(l, [{ opacity: 1 }, { opacity: .15 }], t0, 1000, { iterations: 40, easing: "steps(2)" }));
+  },
+  cctvGrid(el, t0, dur, sc) {
+    const dead = sc.dead ?? 2;
+    el.innerHTML = `<div class="tiles">${ROOMS.map((r, i) => `<div class="tile">${r}<div class="scan"></div>
+      <div class="lab">CAM 0${i + 1}</div><div class="rec"><i></i>REC</div><div class="ts">10/11/2026 0${8 + i}:4${i}</div>
+      ${i === dead ? `<div class="static" style="background-image:url(${noise})"></div><div class="nosig"><b>NO SIGNAL</b></div>` : ""}</div>`).join("")}</div>`;
+    el.querySelectorAll(".tile").forEach((t, i) => {
+      anim(t, [{ opacity: 0, transform: "scale(.8)" }, { opacity: 1, transform: "scale(1)" }], t0 + i * 110, 550, { easing: pop });
+      anim(t.querySelector(".scan"), [{ transform: "translateY(0)" }, { transform: "translateY(480px)" }], t0 + i * 300, 2200, { iterations: 20, easing: "linear" });
+      anim(t.querySelector(".rec i"), [{ opacity: 1 }, { opacity: .1 }], t0, 900, { iterations: 40, easing: "steps(2)" });
+    });
+    const kill = t0 + Math.min(1500, dur * .35);
+    const tile = el.querySelectorAll(".tile")[dead];
+    anim(tile.querySelector(".static"), [{ opacity: 0 }, { opacity: .9 }, { opacity: .4 }, { opacity: .85 }], kill, 500, { easing: "steps(4)" });
+    anim(tile.querySelector(".static"), [{ transform: "translate(0,0)" }, { transform: "translate(-40px,30px)" }, { transform: "translate(20px,-50px)" }, { transform: "translate(-10px,10px)" }], kill, 240, { iterations: 60, easing: "steps(4)", fill: "none" });
+    anim(tile.querySelector(".nosig"), [{ opacity: 0 }, { opacity: 1 }], kill + 400, 300, { easing: "steps(3)" });
+    anim(tile.querySelector(".rec"), [{ opacity: 1 }, { opacity: 0 }], kill, 100);
+    anim(tile, [{ translate: "0 0" }, { translate: "-10px 0" }, { translate: "12px 0" }, { translate: "0 0" }], kill, 260, { easing: "steps(4)" });
+    anim(tile, [{ boxShadow: "0 0 0 0 rgba(255,77,77,0)" }, { boxShadow: "0 0 0 8px rgba(255,77,77,.9)" }], kill + 300, 400, { fill: "forwards" });
+  },
+  driveFull(el, t0, dur) {
+    el.innerHTML = `<div class="card drive"><div class="row"><div class="hdd"><svg width="84" height="84" viewBox="0 0 24 24" fill="none" stroke="#FFB37A" stroke-width="1.8" stroke-linecap="round"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="12" cy="11" r="4"/><path d="M12 11l3.5 5"/><circle cx="7" cy="17" r=".6" fill="#FFB37A"/></svg></div>
+      <div><h3>Recorder storage</h3><p>NVR · 4 cameras · 1 TB</p></div></div>
+      <div class="bar"><b></b></div><div class="pct"><span class="num">20%</span><span>DISK FULL</span></div></div>
+      <div class="toast"><i>!</i>Recording stopped · no alert sent</div>`;
+    const card = el.querySelector(".drive"), num = el.querySelector(".num"), full = el.querySelector(".pct span:last-child");
+    anim(card, [{ opacity: 0, transform: "translateY(80px) rotate(-3deg)" }, { opacity: 1, transform: "none" }], t0, 700, { easing: pop });
+    const fs = t0 + 500, fd = Math.min(2200, dur * .45);
+    anim(el.querySelector(".bar b"), [{ transform: "scaleX(.2)" }, { transform: "scaleX(1)" }], fs, fd, { easing: "cubic-bezier(.5,0,.3,1)" });
+    tick((ms) => { const p = smooth((ms - fs) / fd); num.textContent = `${Math.round(20 + 80 * p)}%`; num.style.color = p >= 1 ? "var(--red)" : "#fff"; });
+    anim(full, [{ opacity: 0 }, { opacity: 1 }, { opacity: .3 }, { opacity: 1 }], fs + fd, 600, { easing: "steps(4)" });
+    anim(card, [{ translate: "0 0" }, { translate: "-14px 0" }, { translate: "14px 0" }, { translate: "0 0" }], fs + fd, 300);
+    anim(el.querySelector(".toast"), [{ opacity: 0, transform: "translate(-50%, 60px)" }, { opacity: 1, transform: "translate(-50%, 0)" }], fs + fd + 400, 500, { easing: pop });
+  },
+  clockWrong(el, t0, dur) {
+    el.innerHTML = `<div class="clockwrap">
+      <div class="card clockrow bad"><div><small>Recorder says</small><strong class="c1">01/01/2000 00:00</strong></div><div class="badge">✕</div></div>
+      <div class="card clockrow good"><div><small>Actual time</small><strong class="c2">10/11/2026 09:41</strong></div><div class="badge">✓</div></div></div>`;
+    const rows = el.querySelectorAll(".clockrow");
+    rows.forEach((r, i) => anim(r, [{ opacity: 0, transform: `translateX(${i ? 120 : -120}px)` }, { opacity: 1, transform: "none" }], t0 + i * 600, 600, { easing: pop }));
+    const c1 = el.querySelector(".c1"), c2 = el.querySelector(".c2");
+    tick((ms) => {
+      const s = Math.max(0, Math.floor((ms - t0) / 1000));
+      c1.textContent = `01/01/2000 00:0${s % 10}`;
+      c2.textContent = `10/11/2026 09:4${1 + (s % 9)}`;
+    });
+    anim(c1, [{ transform: "none", textShadow: "none" }, { transform: "translateX(6px)", textShadow: "-6px 0 #00E5FF, 6px 0 #FF2BD6" }, { transform: "none", textShadow: "none" }],
+      t0 + 900, 300, { iterations: 8, easing: "steps(3)" });
+  },
+  checklist(el, t0, dur, sc) {
+    const items = sc.items || [];
+    el.innerHTML = `<div class="checks">${items.map((it) => `<div class="card check"><div class="box"><b>✓</b></div><div>${esc(it)}</div></div>`).join("")}</div>`;
+    const times = sc.itemTimes || items.map((_, j) => 700 + j * Math.min(1300, (dur - 900) / Math.max(items.length, 1)));
+    el.querySelectorAll(".check").forEach((c, j) => {
+      anim(c, [{ opacity: 0, transform: "translateX(120px)" }, { opacity: 1, transform: "none" }], t0 + 200 + j * 160, 550, { easing: pop });
+      anim(c.querySelector(".box b"), [{ transform: "scale(0) rotate(-40deg)" }, { transform: "scale(1)" }], t0 + times[j], 450, { easing: pop });
+      anim(c, [{ borderColor: "rgba(255,255,255,.09)" }, { borderColor: "rgba(255,122,26,.6)" }], t0 + times[j], 300, { fill: "forwards" });
+    });
+  },
+  wifiDrop(el, t0, dur) {
+    el.innerHTML = `<div class="card wifi"><svg viewBox="0 0 440 340" fill="none" stroke-linecap="round">
+      <path class="a3" d="M30 130 Q220 -20 410 130" stroke="#FF7A1A" stroke-width="34"/><path class="a2" d="M95 200 Q220 95 345 200" stroke="#FF7A1A" stroke-width="34"/>
+      <path class="a1" d="M160 265 Q220 220 280 265" stroke="#FF7A1A" stroke-width="34"/><circle cx="220" cy="315" r="22" fill="#FF7A1A"/></svg>
+      <div class="speed"><span class="sp">240</span><small>Mbps</small></div></div>`;
+    anim(el.firstChild, [{ opacity: 0, transform: "scale(.85)" }, { opacity: 1, transform: "scale(1)" }], t0, 600, { easing: pop });
+    const ds = t0 + 900;
+    ["a3", "a2"].forEach((k, i) => anim(el.querySelector("." + k), [{ stroke: "#FF7A1A", opacity: 1 }, { stroke: "#FFFFFF", opacity: .12 }], ds + i * 500, 300, { easing: "steps(3)" }));
+    const sp = el.querySelector(".sp");
+    tick((ms) => { const p = smooth((ms - ds) / 1400); sp.textContent = Math.round(240 - 236 * p); sp.style.color = p > .8 ? "var(--red)" : "#fff"; });
+  },
+  chat(el, t0, dur, sc) {
+    const msgs = sc.messages || [["in", "Hi, how much for 6 cameras?"], ["in", "Hello?"]];
+    el.innerHTML = `<div class="phone"><div class="top"><div class="ava"></div><div><h4>${esc(sc.contact || "New lead")}</h4><p>WhatsApp</p></div></div>
+      <div class="msgs">${msgs.map(([d, t]) => `<div class="bub ${d}">${esc(t)}</div>`).join("")}<div class="seen">${esc(sc.seen || "Seen 3 days ago")}</div></div></div>`;
+    anim(el.firstChild, [{ opacity: 0, transform: "translateY(120px) rotate(4deg)" }, { opacity: 1, transform: "none" }], t0, 700, { easing: pop });
+    el.querySelectorAll(".bub, .seen").forEach((b, i) => anim(b, [{ opacity: 0, transform: "translateY(30px) scale(.9)" }, { opacity: 1, transform: "none" }], t0 + 600 + i * 700, 400, { easing: pop }));
+  },
+  dm(el, t0, dur, sc) {
+    const text = sc.dm || "CCTV";
+    el.innerHTML = `<div class="phone"><div class="top"><div class="ava"><img src="${window.REEL.logo}"></div><div><h4>zenstaxit</h4><p>Instagram</p></div></div>
+      <div class="msgs"><div class="bub in">Want us to check your setup? Send one word and we'll take it from there.</div><div class="bub out sent">${esc(text)}</div></div>
+      <div class="typing"><span class="ty"></span><span class="caret"></span></div></div>`;
+    anim(el.firstChild, [{ opacity: 0, transform: "translateY(120px)" }, { opacity: 1, transform: "none" }], t0, 700, { easing: pop });
+    anim(el.querySelector(".bub.in"), [{ opacity: 0 }, { opacity: 1 }], t0 + 500, 400);
+    const ty = el.querySelector(".ty"), ts = t0 + 1100, per = 160, sendAt = ts + text.length * per + 400;
+    tick((ms) => { ty.textContent = ms < ts || ms >= sendAt ? "" : text.slice(0, Math.floor((ms - ts) / per) + 1); });
+    anim(el.querySelector(".caret"), [{ opacity: 1 }, { opacity: 0 }], t0, 900, { iterations: 30, easing: "steps(2)" });
+    anim(el.querySelector(".sent"), [{ opacity: 0, transform: "translateY(60px) scale(.8)" }, { opacity: 1, transform: "none" }], sendAt, 450, { easing: pop });
+  },
+  stat(el, t0, dur, sc) {
+    const m = String(sc.number || "").match(/^(\D*)(\d+)(.*)$/);
+    el.innerHTML = `<div class="ring"></div><div class="bigstat">${esc(sc.number || "")}</div>`;
+    anim(el.querySelector(".ring"), [{ transform: "rotate(0) scale(.6)", opacity: 0 }, { transform: "rotate(120deg) scale(1)", opacity: 1 }], t0, 2400);
+    anim(el.querySelector(".bigstat"), [{ transform: "scale(.4)", opacity: 0 }, { transform: "scale(1)", opacity: 1 }], t0 + 100, 700, { easing: pop });
+    if (m) { const big = el.querySelector(".bigstat"); tick((ms) => { big.textContent = `${m[1]}${Math.round(+m[2] * smooth((ms - t0) / 1200))}${m[3]}`; }); }
+  },
+};
+const DEFAULT_VISUAL = { hook: "camera", list: "checklist", cta: "dm", stat: "stat" };
+
+/* ---------- Transitions, varied per scene. ---------- */
+const IN = [
+  (el, t) => anim(el, [{ opacity: 0, transform: "translateY(120px)" }, { opacity: 1, transform: "none" }], t, 450),
+  (el, t) => anim(el, [{ opacity: 0, transform: "scale(1.25)", filter: "blur(16px)" }, { opacity: 1, transform: "scale(1)", filter: "blur(0)" }], t, 500),
+  (el, t) => anim(el, [{ clipPath: "inset(0 100% 0 0)" }, { clipPath: "inset(0 0 0 0)" }], t, 500, { easing: "cubic-bezier(.7,0,.2,1)" }),
+  (el, t) => anim(el, [{ opacity: 0, transform: "translateX(-30px)", filter: "hue-rotate(90deg)" }, { opacity: 1, transform: "translateX(20px)", filter: "hue-rotate(45deg)" }, { opacity: 1, transform: "none", filter: "none" }], t, 300, { easing: "steps(3)" }),
+];
+const OUT = [
+  (el, t) => anim(el, [{ opacity: 1, transform: "none" }, { opacity: 0, transform: "translateY(-120px)" }], t, 350, { easing: "ease-in", fill: "forwards" }),
+  (el, t) => anim(el, [{ opacity: 1, transform: "scale(1)" }, { opacity: 0, transform: "scale(.85)" }], t, 350, { easing: "ease-in", fill: "forwards" }),
+  (el, t) => anim(el, [{ clipPath: "inset(0 0 0 0)" }, { clipPath: "inset(0 0 0 100%)" }], t, 350, { easing: "cubic-bezier(.7,0,.2,1)", fill: "forwards" }),
+  (el, t) => anim(el, [{ opacity: 1 }, { opacity: 0 }], t, 300, { easing: "steps(3)", fill: "forwards" }),
+];
+
+/* ---------- Captions: short phrases, the spoken word lights up. ---------- */
+function captions(host, list, t0) {
+  if (!list?.length) return;
+  const phrases = [];
+  let cur = [];
+  list.forEach((w, i) => {
+    cur.push(w);
+    if (/[.,!?;:]$/.test(w.w) || cur.length >= 4 || i === list.length - 1) { phrases.push(cur); cur = []; }
+  });
+  phrases.forEach((p, i) => {
+    const el = document.createElement("div"); el.className = "phrase";
+    el.innerHTML = p.map((w) => `<span class="cw">${esc(w.w)}</span>`).join("");
+    host.appendChild(el);
+    const s = t0 + p[0].s + 60, e = t0 + (phrases[i + 1] ? phrases[i + 1][0].s : p[p.length - 1].e + 500);
+    anim(el, [{ opacity: 0, transform: "translateY(24px) scale(.96)" }, { opacity: 1, transform: "none", offset: Math.min(.4, 180 / (e - s + 60)) }, { opacity: 1, transform: "none", offset: .999 }, { opacity: 0, transform: "none" }],
+      s - 60, e - s + 60, { easing: "linear", fill: "none" });
+    el.querySelectorAll(".cw").forEach((span, j) => {
+      anim(span, [{ color: "rgba(255,255,255,.92)", transform: "scale(1)" }, { color: "#FF7A1A", transform: "scale(1.12)" }, { color: "#FF7A1A", transform: "scale(1)" }], t0 + p[j].s, 260, { easing: "ease-out" });
+    });
+  });
+}
+
+function build(reel) {
+  document.getElementById("logo").src = reel.logo;
+  const total = reel.scenes.reduce((s, sc) => s + sc.dur, 0);
+  const prog = document.getElementById("progress"), host = document.getElementById("scenes"), caps = document.getElementById("caps"), count = document.getElementById("count");
+  const points = reel.scenes.filter((s) => s.type === "point");
+  const ranges = [];
+  let t = 0;
+  reel.scenes.forEach((sc, i) => {
+    const bar = document.createElement("i"); bar.innerHTML = "<b></b>"; prog.appendChild(bar);
+    anim(bar.firstChild, [{ transform: "scaleX(0)" }, { transform: "scaleX(1)" }], t, sc.dur, { easing: "linear" });
+
+    const el = document.createElement("div"); el.className = "scene";
+    const size = sc.title.length > 44 ? "sm" : sc.title.length > 28 ? "md" : "";
+    const n = points.indexOf(sc) + 1;
+    const chip = sc.type === "point" ? `<div class="chip${sc.alarm ? " red" : ""}">${esc(sc.kicker || `Problem ${n} of ${points.length}`)}</div>` : sc.kicker ? `<div class="chip">${esc(sc.kicker)}</div>` : "";
+    el.innerHTML = `<div class="stage"></div><div class="copy">${chip}<div class="title ${size}">${words(sc.title)}</div>${sc.type === "cta" ? `<div class="btn">${esc(sc.button || "DM us on Instagram")}</div>` : ""}</div>`;
+    host.appendChild(el);
+
+    anim(el, [{ opacity: 0 }, { opacity: 1 }], t, 1);
+    IN[i % IN.length](el.querySelector(".stage"), t);
+    if (i < reel.scenes.length - 1) OUT[(i + 1) % OUT.length](el, t + sc.dur - 350);
+    else anim(el, [{ opacity: 1 }, { opacity: 1 }], t, sc.dur);
+    // Slow push-in on every stage, so nothing sits still.
+    anim(el.querySelector(".stage"), [{ scale: "1" }, { scale: "1.05" }], t, sc.dur, { easing: "linear" });
+
+    const v = VISUALS[sc.visual || DEFAULT_VISUAL[sc.type]];
+    if (v) v(el.querySelector(".stage"), t + 100, sc.dur, sc);
+
+    let d = t + 200;
+    el.querySelectorAll(".chip").forEach((k) => { anim(k, [{ opacity: 0, transform: "translateX(-60px)" }, { opacity: 1, transform: "none" }], d, 450); d += 150; });
+    el.querySelectorAll(".title .w").forEach((w) => { anim(w, [{ opacity: 0, transform: "translateY(60px) rotate(4deg)" }, { opacity: 1, transform: "none" }], d, 480, { easing: pop }); d += 70; });
+    el.querySelectorAll(".btn").forEach((b) => {
+      anim(b, [{ opacity: 0, transform: "scale(.7)" }, { opacity: 1, transform: "scale(1)" }], d + 300, 500, { easing: pop });
+      anim(b, [{ scale: "1" }, { scale: "1.06" }, { scale: "1" }], d + 1000, 900, { easing: "ease-in-out", iterations: 6, fill: "none" });
+    });
+    captions(caps, sc.words, t);
+    if (n) ranges.push([t, t + sc.dur, `${String(n).padStart(2, "0")} / ${String(points.length).padStart(2, "0")}`]);
+    t += sc.dur;
+  });
+  tick((ms) => { const r = ranges.find(([a, b]) => ms >= a && ms < b); count.textContent = r ? r[2] : ""; });
+  anim(document.querySelector(".glow"), [{ transform: "translate(0,0)" }, { transform: "translate(-180px,160px)" }], 0, total, { easing: "ease-in-out" });
+  anim(document.querySelector(".glow2"), [{ transform: "translate(0,0)" }, { transform: "translate(160px,-140px)" }], 0, total, { easing: "ease-in-out" });
+  anim(document.getElementById("bggrid"), [{ transform: "translateY(0)" }, { transform: "translateY(72px)" }], 0, 4000, { easing: "linear", iterations: Math.ceil(total / 4000) });
+  return total;
+}
+window.setTime = (ms) => { for (const a of anims) a.currentTime = ms; for (const f of tickers) f(ms); };
+window.TOTAL = build(window.REEL);
+</script>
+</body>
+</html>

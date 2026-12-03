@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<!-- "real" style Reels: full-bleed real footage and real screens captured from the ZenStax CRM demo
+     (scripts/reels/screens/), moved with a camera. No device frames, no drawn cards, no decorative shapes.
+     Scene kinds: footage | split | tasks | deals | price | end. Every frame is a pure function of time (setTime). -->
+<html><head><meta charset="utf-8"><style>
+  html, body { margin: 0; width: 1080px; height: 1920px; overflow: hidden; background: #071B31; }
+  * { box-sizing: border-box; }
+  .scene { position: absolute; inset: 0; overflow: hidden; visibility: hidden; will-change: transform; }
+  .layer { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+  .full { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .shade { position: absolute; inset: 0; background: linear-gradient(180deg, rgba(4,15,28,.82) 0%, rgba(4,15,28,.35) 34%, rgba(4,15,28,0) 52%, rgba(4,15,28,0) 70%, rgba(4,15,28,.55) 100%); }
+  .title { position: absolute; left: 76px; right: 76px; top: 190px; font: 700 84px/1.08 Montserrat; letter-spacing: -1.5px; color: #fff; }
+  .light .title { color: #071B31; }
+  .title .o { color: #FF7A1A; }
+  .cur { display: inline-block; width: 7px; height: .9em; margin-left: 6px; background: #FF7A1A; vertical-align: -0.08em; }
+  .canvas { position: absolute; inset: 0; background: #F6F3F1; }
+  .veil { position: absolute; left: 0; right: 0; top: 0; height: 520px;
+          background: linear-gradient(180deg, #F6F3F1 0%, #F6F3F1 78%, rgba(246,243,241,0) 100%); }
+  .cap { position: absolute; left: 0; right: 0; top: 1530px; text-align: center; }
+  .cap span.box { display: inline-block; padding: 14px 30px 16px; border-radius: 16px; background: rgba(7,27,49,.86);
+                  font: 700 54px/1.15 Montserrat; color: #fff; letter-spacing: -.5px; max-width: 940px; }
+  .cap .on { color: #FF7A1A; }
+  .card { position: absolute; border-radius: 19px; }
+  /* spreadsheet (split scene): drawn to look like a real sheet, generic data */
+  .sheet { position: absolute; left: 0; right: 0; top: 440px; height: 720px; background: #fff; font: 400 30px Inter; color: #202124; }
+  .sheet .bar { height: 64px; background: #F8F9FA; border-bottom: 1px solid #DADCE0; display: flex; align-items: center; padding: 0 22px; gap: 18px; color: #5F6368; font-size: 26px; }
+  .sheet .bar b { font: 600 26px Inter; color: #202124; }
+  .sheet table { border-collapse: collapse; width: 100%; table-layout: fixed; }
+  .sheet td, .sheet th { border: 1px solid #E2E3E5; height: 84px; padding: 0 14px; white-space: nowrap; overflow: hidden; text-overflow: clip; font-size: 34px; }
+  .sheet th { background: #F8F9FA; color: #5F6368; font: 500 24px Inter; height: 44px; }
+  .sheet td.n { background: #F8F9FA; color: #5F6368; text-align: center; font-size: 24px; }
+  .sheet tr.bad td:not(.n) { background: #FDECEA; }
+  .sheet.hook td { height: 104px; font-size: 38px; } .sheet.hook th { height: 50px; }
+  .ver { position: absolute; left: 0; right: 0; height: 372px; background: #fff; font: 400 32px Inter; color: #202124;
+         box-shadow: 0 -18px 40px rgba(7,27,49,.16); border-top: 1px solid #DADCE0; }
+  .ver .bar { height: 72px; background: #F8F9FA; border-bottom: 1px solid #DADCE0; display: flex; align-items: center; padding: 0 28px; gap: 18px; font-size: 26px; color: #5F6368; }
+  .ver .bar b { font: 600 30px Inter; color: #202124; }
+  .ver table { border-collapse: collapse; width: 100%; table-layout: fixed; }
+  .ver td, .ver th { border: 1px solid #E2E3E5; height: 84px; padding: 0 16px; white-space: nowrap; overflow: hidden; font-size: 32px; }
+  .ver th { background: #F8F9FA; color: #5F6368; font: 500 24px Inter; height: 48px; }
+  .ver td.n { background: #F8F9FA; color: #5F6368; text-align: center; font-size: 24px; }
+  .ver td.x { font-weight: 600; transition: none; }
+  .tag { position: absolute; left: 40px; font: 600 30px Inter; color: #fff; background: rgba(7,27,49,.86); padding: 10px 20px; border-radius: 12px; }
+  .crm { position: absolute; left: 0; right: 0; top: 1160px; bottom: 0; overflow: hidden; }
+  .seam { position: absolute; left: 0; right: 0; top: 1157px; height: 6px; background: #FF7A1A; }
+  .price { position: absolute; left: 76px; right: 76px; top: 640px; color: #fff; }
+  .price .big { font: 700 210px/1 Montserrat; letter-spacing: -6px; }
+  .price .per { font: 700 84px Montserrat; letter-spacing: -1px; margin-top: 6px; }
+  .price .line { margin-top: 40px; font: 700 70px/1.15 Montserrat; letter-spacing: -1px; }
+  .end { position: absolute; inset: 0; background: #071B31; display: flex; flex-direction: column; align-items: center; justify-content: center; color: #fff; text-align: center; }
+  .end img { width: 190px; height: 190px; object-fit: contain; }
+  .end .name { font: 700 104px Montserrat; letter-spacing: -2px; margin-top: 26px; }
+  .end .tl { font: 500 40px Inter; color: #B9C4D0; margin-top: 8px; }
+  .end .cta { font: 700 54px/1.2 Montserrat; margin-top: 90px; max-width: 900px; }
+  .end .url { font: 700 54px Montserrat; color: #FF7A1A; margin-top: 30px; }
+</style></head><body><script>
+const R = window.REEL, S = R.scenes, W = 1080;
+const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
+const expo = (x) => (x >= 1 ? 1 : 1 - Math.pow(2, -10 * x));
+const inout = (x) => (x < .5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
+const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;");
+const starts = []; let acc = 0; for (const s of S) { starts.push(acc); acc += s.dur; }
+const TOTAL = acc;
+const el = (h) => { const d = document.createElement("div"); d.innerHTML = h.trim(); return d.firstChild; };
+
+// Title: "|" = new line, *word* = orange. Typed out letter by letter, with a blinking orange cursor.
+function parseTitle(t) { const out = []; let o = false; for (const ch of t || "") { if (ch === "*") { o = !o; continue; } out.push({ ch, o }); } return out; }
+function typed(chars, n, cursorOn) {
+  let h = "", o = false;
+  chars.slice(0, n).forEach((c) => { if (c.o !== o) { h += o ? "</span>" : '<span class="o">'; o = c.o; } h += c.ch === "|" ? "<br>" : esc(c.ch); });
+  if (o) h += "</span>";
+  return h + (cursorOn ? '<span class="cur"></span>' : "");
+}
+
+const views = S.map((sc, i) => {
+  const kind = sc.kind || (sc.end ? "end" : "footage");
+  const light = ["split", "tasks", "deals", "versions", "sheethook"].includes(kind);
+  const root = el(`<div class="scene ${light ? "light" : ""}"></div>`);
+  document.body.appendChild(root);
+  const v = { sc, kind, root, chars: parseTitle(sc.title), sub: parseTitle(sc.sub), parts: {} };
+  const clip = sc.clip ? `<img class="full clipimg">` : "";
+  if (kind === "footage" || kind === "price") {
+    root.innerHTML = `<div class="layer cam" style="width:1080px;height:1920px">${clip}</div><div class="shade"></div>`;
+    if (kind === "price") root.innerHTML += `<div class="shade" style="background:rgba(4,15,28,.55)"></div><div class="price"><div class="big"></div><div class="per"></div><div class="line"></div></div>`;
+    else root.innerHTML += `<div class="title"></div>`;
+  }
+  if (kind === "tasks") {
+    root.innerHTML = `<div class="canvas"></div><img class="layer cam" src="/shot/crm-tasks.png" style="width:1080px;height:1920px">
+      <div class="veil"></div><div class="title"></div>`;
+  }
+  if (kind === "deals") {
+    root.innerHTML = `<div class="canvas"></div>
+      <div class="layer cam" style="width:1080px;height:1920px">
+        <img class="layer strip" src="/shot/crm-deals-strip.png" style="top:483px;width:2264px;height:1437px">
+        <img class="layer card" src="/shot/crm-deal-card.png" style="left:48px;top:603px;width:544px;height:240px;box-shadow:0 2px 6px rgba(7,27,49,.08)">
+      </div>
+      <div class="veil" style="height:470px"></div><div class="title"></div>`;
+  }
+  if (kind === "split") {
+    const rows = sc.rows || [];
+    root.innerHTML = `<div class="canvas" style="background:#fff"></div>
+      <div class="sheet"><div class="bar"><b>Leads.xlsx</b><span>fx</span><span class="fx"></span></div>
+      <table><tr><th style="width:64px"></th><th style="width:220px">A</th><th style="width:470px">B</th><th>C</th></tr>
+      ${rows.map((r, k) => `<tr class="${r.bad ? "bad" : ""}"><td class="n">${46 + k}</td><td>${esc(r.name)}</td><td>${esc(r.enquiry)}</td><td>${esc(r.last || "")}</td></tr>`).join("")}</table></div>
+      
+      <div class="crm"><img class="layer crmimg" src="/shot/crm-tasks.png" style="width:1080px;height:1920px;top:-820px"></div>
+      <div class="seam"></div>
+      <div class="tag t1" style="top:1086px;left:auto;right:40px;background:#FF7A1A">ZenStax CRM</div>
+      <div class="veil" style="height:440px;background:#fff"></div><div class="title"></div>`;
+  }
+  if (kind === "sheethook") {
+    const rows = sc.rows || [];
+    root.innerHTML = `<div class="canvas" style="background:#fff"></div>
+      <div class="layer cam" style="width:1080px;height:1920px">
+      <div class="sheet hook" style="top:470px;height:1450px"><div class="bar"><b>Leads.xlsx</b><span>fx</span><span>${esc(rows.find((r) => r.bad)?.enquiry || "")}</span></div>
+      <table><tr><th style="width:64px"></th><th style="width:250px">A</th><th style="width:440px">B</th><th>C</th></tr>
+      <tr><td class="n">45</td><td><b>Name</b></td><td><b>Enquiry</b></td><td><b>Last call</b></td></tr>
+      ${rows.map((r, k) => `<tr class="${r.bad ? "hot" : ""}"><td class="n">${46 + k}</td><td>${esc(r.name)}</td><td>${esc(r.enquiry)}</td><td class="lc">${esc(r.last || "")}</td></tr>`).join("")}</table></div></div>
+      <div class="veil" style="height:470px;background:#fff"></div><div class="title"></div>`;
+  }
+  if (kind === "versions") {
+    // The same leads sheet, copied around the team: each copy says something different about the same lead.
+    root.innerHTML = `<div class="canvas" style="background:#EEF0F3"></div>` + (sc.versions || []).map((ver, k) => `
+      <div class="ver" style="top:${450 + k * 300}px;z-index:${k + 1}"><div class="bar"><b>${esc(ver.file)}</b><span>${esc(ver.by || "")}</span></div>
+      <table><tr><th style="width:64px"></th><th style="width:230px">A</th><th style="width:380px">B</th><th>C</th></tr>
+      ${(ver.rows || []).map((r, j) => `<tr><td class="n">${47 + j}</td><td>${esc(r[0])}</td><td>${esc(r[1])}</td><td class="${j === 1 ? "x" : ""}">${esc(r[2])}</td></tr>`).join("")}</table></div>`).join("")
+      + `<div class="veil" style="height:440px;background:#EEF0F3"></div><div class="title"></div>`;
+  }
+  if (kind === "end") {
+    const e = sc.end;
+    root.innerHTML = `<div class="end"><div class="endin" style="display:flex;flex-direction:column;align-items:center">
+      <img src="${R.logo}"><div class="name">ZenStax</div><div class="tl">${esc(e.tagline)}</div>
+      <div class="cta">${esc(e.cta)}</div>${e.note ? `<div class="tl" style="margin-top:34px;color:#fff;font-size:44px">${esc(e.note)}</div>` : ""}<div class="url">${esc(e.url)}</div></div></div>`;
+  }
+  root.insertAdjacentHTML("beforeend", `<div class="cap"></div>`);
+  v.q = (s) => root.querySelector(s);
+  return v;
+});
+
+// Captions: the spoken words in short groups (break on punctuation or after 4 words); the word being said is orange.
+function groups(words) {
+  const g = []; let cur = [];
+  words.forEach((w, i) => { cur.push(i); if (/[.,!?;:]$/.test(w.w) || cur.length >= 4) { g.push(cur); cur = []; } });
+  if (cur.length) g.push(cur); return g;
+}
+views.forEach((v) => (v.groups = groups(v.sc.words || [])));
+
+function setTime(ms) {
+  let i = starts.findIndex((s, k) => ms >= s && ms < s + S[k].dur); if (i < 0) i = S.length - 1;
+  views.forEach((v, k) => (v.root.style.visibility = k === i || k === i - 1 ? "visible" : "hidden"));
+  const v = views[i], t = ms - starts[i], d = v.sc.dur, sc = v.sc;
+  // Entrance: the new scene rises in over the last one and settles (no fade of the picture itself).
+  const p = i === 0 ? 1 : expo(clamp(t / 520));
+  v.root.style.zIndex = 2; if (i > 0) views[i - 1].root.style.zIndex = 1;
+  v.root.style.transform = `translateY(${(1 - p) * 240}px) scale(${1 + (1 - p) * .05})`;
+  if (i > 0) views[i - 1].root.style.transform = `scale(${1 - p * .06})`;
+
+  // Footage frames
+  const img = v.q(".clipimg");
+  if (img && sc.clip) { const n = Math.min(sc.clip.frames || 1, Math.max(1, Math.floor(t / (1000 / 30)) + 1)); const src = `/clip/${i}/${String(n).padStart(5, "0")}.jpg`; if (img.getAttribute("src") !== src) img.src = src; }
+
+  // Title typing
+  const title = v.q(".title");
+  if (title) {
+    const n = sc.instant ? v.chars.length : Math.floor(clamp((t - 200) / 1000) * 1000 * 0.034);
+    const done = n >= v.chars.length;
+    const blink = !done || (t - 200 - v.chars.length / 0.034) < 900 ? Math.floor(t / 420) % 2 === 0 || !done : false;
+    title.innerHTML = typed(v.chars, Math.min(n, v.chars.length), blink);
+  }
+
+  if (v.kind === "footage") v.q(".cam").style.transform = `scale(${1 + .07 * (t / d)})`;
+  if (v.kind === "tasks") {
+    // Full page, then the camera pushes in on the overdue follow-ups.
+    const k = inout(clamp((t - 700) / 1500)), z = 1 + .42 * k, P = [300, 1010], Q = [430, 960];
+    v.q(".cam").style.transform = `translate(${k * (Q[0] - P[0] * 1.42)}px, ${k * (Q[1] - P[1] * 1.42)}px) scale(${z})`;
+  }
+  if (v.kind === "deals") {
+    // The real card lifts, the board slides from Lead to Proposal under it, and it lands in its new column.
+    const lift = clamp((t - 700) / 350) - clamp((t - 2650) / 300), pan = inout(clamp((t - 1050) / 1500));
+    v.q(".strip").style.transform = `translateX(${-1216 * pan}px)`;
+    const card = v.q(".card");
+    card.style.transform = `translate(${-6 * lift}px, ${-10 * lift}px) rotate(${-1.6 * lift * (1 - pan * .6)}deg) scale(${1 + .045 * lift})`;
+    card.style.boxShadow = `0 ${2 + 30 * lift}px ${6 + 50 * lift}px rgba(7,27,49,${.08 + .22 * lift})`;
+    card.style.opacity = t > 3000 ? 0 : 1;
+    const zoom = 1 + .05 * clamp((t - 3000) / (d - 3000));
+    v.q(".cam").style.transform = `translate(${540 * (1 - zoom)}px, ${700 * (1 - zoom)}px) scale(${zoom})`;
+  }
+  if (v.kind === "split") {
+    const k = expo(clamp((t - 300) / 900));
+    v.q(".crmimg").style.transform = `translateY(${(1 - k) * 60}px)`;
+    v.q(".fx").textContent = (sc.rows || []).find((r) => r.bad)?.enquiry || "";
+  }
+  if (v.kind === "sheethook") {
+    // Moving from frame one: the camera pushes in on the lead nobody called back, and the row turns red.
+    const k = inout(clamp((t + 250) / 2200)), z = 1 + .22 * k, P = [380, 900];
+    v.q(".cam").style.transform = `translate(${-P[0] * (z - 1)}px, ${-P[1] * (z - 1)}px) scale(${z})`;
+    const on = clamp((t - 350) / 300), hot = v.q("tr.hot");
+    if (hot) { hot.querySelectorAll("td:not(.n)").forEach((c) => (c.style.background = `rgba(253,236,234,${on})`));
+      const lc = hot.querySelector(".lc"); lc.style.color = on > .5 ? "#C5221F" : "#202124"; lc.style.fontWeight = on > .5 ? 600 : 400; }
+  }
+  if (v.kind === "versions") {
+    v.root.querySelectorAll(".ver").forEach((e, k) => {
+      const at = 150 + k * 550, p = expo(clamp((t - at) / 600));
+      e.style.transform = `translateX(${(1 - p) * 1100}px)`;
+      const cell = e.querySelector("td.x"), on = clamp((t - at - 500) / 250);
+      cell.style.background = `rgba(${k === 0 ? "253,236,234" : k === 1 ? "254,247,224" : "253,236,234"},${on})`;
+      cell.style.color = on > .5 ? (k === 1 ? "#B06000" : "#C5221F") : "#202124";
+    });
+  }
+  if (v.kind === "price") {
+    v.q(".cam").style.transform = `scale(${1 + .06 * (t / d)})`;
+    const big = parseTitle(sc.title), n = Math.floor(clamp((t - 200) / 2000) * 2000 * 0.03);
+    v.q(".big").innerHTML = typed(big, Math.min(n, big.length), n < big.length);
+    v.q(".per").textContent = sc.per || ""; v.q(".per").style.opacity = clamp((t - 200 - big.length / 0.03) / 300);
+    const words = sc.words || [], at = words.findIndex((w) => /^first$/i.test(w.w.replace(/\W/g, "")));
+    const s0 = at >= 0 ? words[at].s : d * .5, m = Math.floor(Math.max(0, t - s0) * 0.034);
+    v.q(".line").innerHTML = typed(v.sub, Math.min(m, v.sub.length), t > s0 && m < v.sub.length + 20);
+  }
+  if (v.kind === "end") {
+    const k = expo(clamp(t / 700));
+    v.q(".endin").style.transform = `translateY(${(1 - k) * 80}px) scale(${1 + .04 * (t / d)})`;
+  }
+
+  // Captions
+  const cap = v.q(".cap"), words = sc.words || [];
+  if (cap) {
+    if (sc.captions === false || !words.length) { cap.innerHTML = ""; }
+    else {
+      const cw = words.findIndex((w) => t >= w.s && t < w.e + 120);
+      let gi = v.groups.findIndex((g) => g.includes(cw));
+      if (gi < 0) { gi = -1; v.groups.forEach((g, k) => { if (t >= words[g[0]].s) gi = k; }); }
+      const g = v.groups[gi];
+      const last = g ? words[g[g.length - 1]] : null;
+      cap.innerHTML = g && t < last.e + 500 ? `<span class="box">${g.map((k) => `<span class="${k === cw ? "on" : ""}">${esc(words[k].w)}</span>`).join(" ")}</span>` : "";
+    }
+  }
+}
+window.setTime = setTime;
+setTime(0);
+window.READY = TOTAL;
+</script></body></html>

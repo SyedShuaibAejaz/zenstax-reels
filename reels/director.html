@@ -1,0 +1,632 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<script type="importmap">{"imports":{"three":"/vendor/three.module.min.js"}}</script>
+<style>
+/*
+ * ZenStax "director" Reels (Dec 2026, docs/instagram/director.md). 1080x1920, rendered at 60fps by render.mjs.
+ * Rules (Shuaib's Motion Director rules + claude-motion SKILL.md + Remocn motion principles):
+ *  - No linear/default easing on UI or text. Entrances: easeOut cubic-bezier(.16,1,.3,1) or springs; exits: easeIn
+ *    cubic-bezier(.7,0,.84,0), 1.5x faster than the entrance. Linear only for ambient drift.
+ *  - Stagger 60-90ms for headline lines and words, ~0.2s for list items and chips.
+ *  - Masked line reveals for headlines (overflow hidden, translateY 110% -> 0).
+ *  - Never fully static: drifting mesh, floating cards, pulsing status dots.
+ *  - Safe zone: 260px top, 120px right, 320px bottom, 80px left. 6-8 words per screen.
+ *  - One persistent glass card that springs between scene shapes, so cuts are motivated by an object, not wipes.
+ *  - Everything is a pure function of time: setTime(ms) recomputes every style, so frames are exact and repeatable.
+ */
+:root { --bg: #070B14; --card: #111827; --line: rgba(255,255,255,.09); --edge: rgba(6,182,212,.25); --fg: #F8FAFC; --mute: #94A3B8; --cyan: #06B6D4; --em: #10B981; --red: #F43F5E; --amber: #F59E0B; }
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { width: 1080px; height: 1920px; overflow: hidden; background: var(--bg); color: var(--fg);
+  font-family: "Grotesk", Inter, sans-serif; font-weight: 500; -webkit-font-smoothing: antialiased; }
+#mesh { position: absolute; inset: 0; overflow: hidden; }
+.blob { position: absolute; border-radius: 50%; filter: blur(150px); will-change: transform; }
+/* Finishing (five-layer stack): background -> 3D -> type/UI -> colour grade -> grain + vignette. */
+#grade { position: absolute; inset: 0; pointer-events: none; mix-blend-mode: soft-light; opacity: .55;
+  background: linear-gradient(180deg, rgba(6,182,212,.18), rgba(7,11,20,0) 40%, rgba(16,185,129,.10) 100%); }
+#vig { position: absolute; inset: 0; pointer-events: none; background: radial-gradient(circle, transparent 55%, rgba(0,0,0,.55) 100%); }
+#stage { position: absolute; inset: 0; transform-origin: 50% 48%; }
+.ghost { position: absolute; border: 2px dashed rgba(6,182,212,.45); border-radius: 26px; }
+.brk { position: absolute; width: 34px; height: 34px; border: 0 solid var(--cyan); }
+.guide { position: absolute; height: 0; border-top: 2px dashed rgba(6,182,212,.35); transform-origin: 0 0; }
+.cursor { position: absolute; width: 40px; height: 40px; left: 0; top: 0; z-index: 5; filter: drop-shadow(0 6px 10px rgba(0,0,0,.5)); }
+.ripple { position: absolute; width: 90px; height: 90px; margin: -45px; border-radius: 50%; border: 3px solid var(--cyan); opacity: 0; }
+.scr-side { position: absolute; left: 0; top: 0; bottom: 0; width: 150px; border-right: 1px solid var(--line); padding: 40px 0; display: flex; flex-direction: column; align-items: center; gap: 34px; }
+.scr-side i { width: 54px; height: 54px; border-radius: 16px; background: rgba(255,255,255,.06); display: block; }
+.scr-side i.on { background: rgba(6,182,212,.25); box-shadow: inset 0 0 0 2px var(--cyan); }
+.srow { position: absolute; left: 190px; right: 40px; height: 108px; border-radius: 24px; background: rgba(255,255,255,.04); border: 1px solid var(--line); display: flex; align-items: center; gap: 24px; padding: 0 28px; font: 600 36px/1.1 "Grotesk"; }
+.av { width: 56px; height: 56px; border-radius: 50%; background: rgba(6,182,212,.25); display: grid; place-items: center; font: 500 22px/1 "Mono"; color: var(--cyan); flex: none; }
+.srow .st { margin-left: auto; font: 500 22px/1 "Mono"; color: var(--mute); }
+.detail { position: absolute; border-radius: 30px; background: #0E1626; border: 1px solid var(--edge); overflow: hidden; }
+.pnode { position: absolute; padding: 22px 30px; border-radius: 999px; background: rgba(255,255,255,.05); border: 1px solid var(--line); font: 500 32px/1 "Mono"; white-space: nowrap; transform: translate(-50%, -50%); }
+.pnode .ring { position: absolute; inset: -8px; border-radius: 999px; border: 3px solid var(--cyan); opacity: 0; }
+body.bake #status, body.bake #stage, body.bake #grade, body.bake #vig, body.bake #mesh { display: none !important; }
+.slabtxt { position: absolute; left: 0; top: 0; width: 1024px; height: 560px; transform-origin: 0 0; border-radius: 56px; padding: 0 72px;
+  background: rgba(14,12,26,.32); box-shadow: inset 0 0 0 4px rgba(248,250,252,.85); display: none; }
+.slabtxt .n { font: 500 44px/1 "Mono"; color: var(--cyan); margin-top: 96px; }
+.slabtxt .l { font: 700 104px/1.1 "Grotesk"; color: var(--fg); margin-top: 60px; letter-spacing: -.02em; }
+#bakeimg { position: absolute; left: 0; top: 0; width: 1080px; height: 1920px; display: none; }
+#gl { position: absolute; left: 0; top: 0; width: 1080px; height: 1920px; opacity: 0; }
+#grain { position: absolute; inset: -60px; opacity: .03; mix-blend-mode: screen;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='220' height='220'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='3' stitchTiles='stitch'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>"); }
+/* Persistent status chip (top-left, inside the safe zone). */
+#status { position: absolute; left: 72px; top: 222px; display: flex; align-items: center; gap: 16px; font: 500 24px/1 "Mono", monospace;
+  letter-spacing: .08em; text-transform: uppercase; color: var(--mute); }
+#status img { height: 44px; }
+.dot { width: 14px; height: 14px; border-radius: 50%; background: var(--em); position: relative; flex: none; }
+.dot::after { content: ""; position: absolute; inset: -10px; border-radius: 50%; border: 3px solid currentColor; opacity: var(--ring, .0); transform: scale(var(--rs, 1)); color: inherit; }
+.dot.em { color: var(--em); background: var(--em); } .dot.cy { color: var(--cyan); background: var(--cyan); }
+.dot.red { color: var(--red); background: var(--red); } .dot.amb { color: var(--amber); background: var(--amber); }
+/* Headline */
+.head { position: absolute; left: 72px; right: 110px; top: 312px; }
+.eyebrow { font: 500 26px/1 "Mono", monospace; letter-spacing: .06em; color: var(--cyan); margin-bottom: 26px; text-transform: uppercase; }
+.eyebrow b { color: var(--mute); font-weight: 500; }
+.ln { overflow: hidden; padding-bottom: .22em; margin-bottom: -.22em; }  /* descender protection: y g p never clip */
+.li { display: block; font: 700 108px/1.0 "Grotesk", Inter; letter-spacing: -.03em; will-change: transform; }
+.head.small .li { font-size: 90px; }
+.hi { color: var(--cyan); } .ok { color: var(--em); }
+.sub { margin-top: 30px; font: 500 38px/1.35 "Grotesk", Inter; color: var(--mute); max-width: 820px; }
+/* The persistent glass card */
+#card { position: absolute; border-radius: 44px; background: linear-gradient(180deg, rgba(17,24,39,.94), rgba(17,24,39,.80));
+  border: 1px solid var(--edge); box-shadow: 0 60px 120px -40px rgba(0,0,0,.7), inset 0 1px 0 rgba(255,255,255,.06); overflow: hidden; }
+#card::before { content: ""; position: absolute; inset: 0; background: radial-gradient(120% 60% at 0% 0%, rgba(6,182,212,.10), transparent 60%); pointer-events: none; }
+.pane { position: absolute; inset: 0; padding: 56px; }
+/* UI parts */
+.row { display: flex; align-items: center; gap: 26px; }
+.tile { position: absolute; border-radius: 30px; background: rgba(255,255,255,.035); border: 1px solid var(--line); padding: 34px; }
+.lab { font: 500 26px/1.2 "Mono", monospace; color: var(--mute); letter-spacing: .04em; }
+.val { font: 800 64px/1.05 "Grotesk", Inter; letter-spacing: -1.5px; margin-top: 14px; }
+.node { position: absolute; left: 56px; right: 56px; height: 140px; border-radius: 28px; background: rgba(255,255,255,.04); border: 1px solid var(--line);
+  display: flex; align-items: center; gap: 28px; padding: 0 34px; font: 700 44px/1.1 "Grotesk", Inter; }
+.badge { width: 64px; height: 64px; border-radius: 20px; display: grid; place-items: center; font: 800 30px/1 "Grotesk"; color: var(--bg); background: var(--cyan); flex: none; }
+.node .sm { margin-left: auto; font: 500 24px/1 "Mono"; color: var(--em); display: flex; gap: 12px; align-items: center; }
+.alert { position: absolute; left: 44px; right: 44px; border-radius: 30px; background: rgba(255,255,255,.05); border: 1px solid var(--line); padding: 30px 34px; }
+.alert .t { font: 700 42px/1.2 "Grotesk"; } .alert .b { font: 500 31px/1.3 "Grotesk"; color: var(--mute); margin-top: 8px; }
+.alert .when { position: absolute; right: 34px; top: 32px; font: 500 22px/1 "Mono"; color: var(--mute); }
+.bubble { position: absolute; max-width: 640px; padding: 26px 32px; border-radius: 32px; font: 500 34px/1.3 "Grotesk"; }
+.bubble.them { left: 50px; background: rgba(255,255,255,.07); border-bottom-left-radius: 10px; }
+.bubble.us { right: 50px; background: var(--cyan); color: #04212A; border-bottom-right-radius: 10px; font-weight: 600; }
+.check { position: absolute; left: 56px; right: 56px; height: 104px; display: flex; align-items: center; gap: 28px; font: 700 46px/1.1 "Grotesk"; }
+.box { width: 60px; height: 60px; border-radius: 18px; border: 3px solid var(--line); display: grid; place-items: center; flex: none; position: relative; }
+.box svg { width: 34px; height: 34px; }
+.bar { position: absolute; bottom: 96px; width: 92px; border-radius: 18px 18px 8px 8px; background: linear-gradient(180deg, var(--cyan), rgba(6,182,212,.25)); transform-origin: bottom; }
+.pill { position: absolute; left: 0; display: inline-flex; align-items: center; gap: 20px; padding: 26px 36px; border-radius: 999px;
+  background: rgba(255,255,255,.05); border: 1px solid var(--line); font: 500 38px/1 "Mono"; white-space: nowrap; letter-spacing: -.01em; }
+.offer { font: 700 104px/1 "Grotesk"; letter-spacing: -.03em; color: var(--cyan); }
+.offer small { font: 700 38px/1 "Grotesk"; color: var(--fg); letter-spacing: 0; margin-left: 10px; }
+.cta { display: inline-flex; align-items: center; gap: 22px; padding: 34px 54px; border-radius: 999px; background: var(--cyan); color: #04212A; font: 800 44px/1 "Grotesk"; position: relative; }
+.cta::after { content: ""; position: absolute; inset: 0; border-radius: inherit; border: 4px solid var(--cyan); opacity: var(--ring, 0); transform: scale(var(--rs, 1)); }
+.loc { font: 500 26px/1 "Mono"; color: var(--mute); letter-spacing: .14em; text-transform: uppercase; }
+</style>
+</head>
+<body>
+<div id="mesh"><div class="blob" id="b1"></div><div class="blob" id="b2"></div><div class="blob" id="b3"></div><div id="grain"></div></div>
+<canvas id="gl" width="1080" height="1920"></canvas><img id="bakeimg"><div id="slabtxts" style="position:absolute;inset:0"></div>
+<div id="status"><img id="logo"><span class="dot em" id="sdot"></span><span id="stext">Live</span></div>
+<div id="stage"><div id="card"></div>
+<div id="heads"></div></div>
+<div id="grade"></div><div id="vig"></div>
+<svg width="0" height="0" style="position:absolute"><filter id="wbx" x="-10%" y="0" width="120%" height="100%"><feGaussianBlur stdDeviation="14 0"/></filter><filter id="wby" x="0" y="-10%" width="100%" height="120%"><feGaussianBlur stdDeviation="0 14"/></filter></svg>
+<script>
+// ---------------------------------------------------------------- motion kit (pure functions of time, seconds)
+const bez = (x1, y1, x2, y2) => (x) => { // cubic-bezier solver
+  if (x <= 0) return 0; if (x >= 1) return 1;
+  let t = x; for (let i = 0; i < 8; i++) { const cx = 3 * x1 * t * (1 - t) ** 2 + 3 * x2 * t * t * (1 - t) + t ** 3 - x; const d = 3 * x1 * (1 - t) ** 2 + 6 * (x2 - x1) * t * (1 - t) + 3 * (1 - x2) * t * t; if (Math.abs(d) < 1e-6) break; t -= cx / d; t = Math.min(1, Math.max(0, t)); }
+  return 3 * y1 * t * (1 - t) ** 2 + 3 * y2 * t * t * (1 - t) + t ** 3; };
+const easeOut = bez(.16, 1, .3, 1), easeIn = bez(.7, 0, .84, 0), easeInOut = bez(.65, 0, .35, 1);
+const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
+const prog = (t, t0, dur, ease = easeOut) => ease(clamp((t - t0) / dur));
+// Damped springs, integrated from rest (deterministic). Configs from claude-motion SKILL.md (damping/stiffness/mass).
+const SP = { settle: [16, 140, 1], heavy: [18, 180, .9], pop: [10, 220, .7], hero: [8, 200, .8] };
+const springCache = new Map();
+function spring(t, cfg = SP.settle) {
+  if (t <= 0) return 0; if (t > 3) return 1;
+  const key = cfg.join() + "|" + Math.round(t * 600);
+  if (springCache.has(key)) return springCache.get(key);
+  const [d, k, m] = cfg; let x = 0, v = 0; const dt = 1 / 600, n = Math.round(t * 600);
+  for (let i = 0; i < n; i++) { const a = (-k * (x - 1) - d * v) / m; v += a * dt; x += v * dt; }
+  springCache.set(key, x); return x;
+}
+const rnd = (i) => { const x = Math.sin(i * 12.9898 + 4.1) * 43758.5453; return x - Math.floor(x); };
+const esc = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;");
+// *word* = cyan, _word_ = emerald, and prices / free trials light up cyan on their own.
+const fmt = (s) => esc(s).replace(/\*([^*]+)\*/g, '<span class="hi">$1</span>').replace(/_([^_]+)_/g, '<span class="ok">$1</span>')
+  .replace(/(?<![\w">])((?:AED\s?[\d,]+(?:\/\w+)?)|(?:\d+[- ]day free trial))/gi, '<span class="hi">$1</span>');
+const tick = '<svg viewBox="0 0 24 24"><path d="M4 12.5l5 5L20 6.5" fill="none" stroke="#0B0F19" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" pathLength="100" stroke-dasharray="100" stroke-dashoffset="VAR"/></svg>';
+
+// ---------------------------------------------------------------- layout: safe zone 260/120/320/80
+// Safe zone 220 top / 110 right / 260 bottom / 72 left; the card fills the centre down to the bottom line (no empty lower third).
+const SAFE = { l: 72, r: 970, t: 220, b: 1660 };
+const RECTS = {
+  hook:     { x: 72,  y: 700,  w: 898, h: 940, r: 44 },
+  ui:       { x: 72,  y: 700,  w: 898, h: 940, r: 44 },
+  proof:    { x: 72,  y: 700,  w: 898, h: 940, r: 44 },
+  cta:      { x: 132, y: 520,  w: 818, h: 1120, r: 56 },
+  hero:     { x: 72,  y: 1440, w: 898, h: 200, r: 40 },
+};
+const AVAIL = (k) => RECTS[k].h - 112;
+const R = window.REEL, S = R.scenes;
+document.getElementById("logo").src = R.logo;
+const heads = document.getElementById("heads"), card = document.getElementById("card");
+let T = 0; const starts = S.map((sc) => { const s = T; T += sc.dur / 1000; return s; });
+const TOTAL = T;
+const HERO = ["core", "rack", "shield"];
+const kindOf = (sc) => HERO.includes(sc.ui?.kind) ? "hero" : sc.beat === "hook" ? "hook" : sc.beat === "proof" ? "proof" : sc.beat === "cta" ? "cta" : "ui";
+const ENTER = .8, EXIT = ENTER / 1.5, LEAD = .12;  // exits 1.5x faster; the next scene starts 0.12s before the cut
+
+// ---------------------------------------------------------------- UI pieces (each registers an updater: (t, out) => void)
+var UI = {
+  none() {},
+  // Problem stack: alerts drop in one by one (pop spring), each with a pulsing red/amber dot.
+  alerts(pane, o, cfg) {
+    const items = (cfg.items || []).slice(0, 4);
+    const H = AVAIL(o.k), rowH = Math.min(230, H / Math.max(items.length, 1)), off = 44 + (H - rowH * items.length) / 2 + (rowH - 150) / 2;
+    pane.innerHTML = items.map((it, j) => `<div class="alert" style="top:${off + j * rowH}px"><div class="row"><span class="dot ${j % 2 ? "amb" : "red"}"></span><div><div class="t">${fmt(it.title || it)}</div>${it.body ? `<div class="b">${fmt(it.body)}</div>` : ""}</div></div><div class="when">${esc(it.when || ["now", "2m", "9m", "1h"][j])}</div></div>`).join("");
+    const els = [...pane.children];
+    o.upd.push((t) => els.forEach((el, j) => { const s = spring(t - (o.k === "hook" && o.t0 === 0 ? .15 + j * .22 : o.at(j, items.length)), SP.pop); el.style.opacity = clamp(s * 1.4); el.style.transform = `translateY(${(1 - s) * -60}px) scale(${.94 + .06 * s})`;
+      const d = el.querySelector(".dot"), ph = ((t * 1.2 + j * .3) % 1); d.style.setProperty("--ring", (1 - ph) * .7); d.style.setProperty("--rs", 1 + ph * 1.4); }));
+  },
+  // Workflow: nodes pop in down a line that draws itself; a cyan pulse keeps travelling the line.
+  workflow(pane, o, cfg) {
+    const items = (cfg.items || []).slice(0, 5), n = items.length, gap = Math.min(210, (AVAIL(o.k) - (cfg.title ? 130 : 60) - 140) / Math.max(n - 1, 1));
+    const top = cfg.title ? 130 : 60;
+    pane.innerHTML = (cfg.title ? `<div class="lab" style="position:absolute;left:56px;top:58px">${esc(cfg.title)}</div>` : "")
+      + `<svg style="position:absolute;left:0;top:0" width="898" height="940"><line x1="120" y1="${top + 64}" x2="120" y2="${top + 64 + (n - 1) * gap}" stroke="rgba(6,182,212,.45)" stroke-width="4" pathLength="100" stroke-dasharray="100" stroke-dashoffset="100"/><circle r="10" fill="#06B6D4" cx="120" cy="${top + 64}"/></svg>`
+      + items.map((it, j) => `<div class="node" style="top:${top + j * gap}px"><span class="badge">${j + 1}</span><span>${fmt(it.label || it)}</span><span class="sm"><span class="dot em"></span>${esc(it.status || "Done")}</span></div>`).join("");
+    const line = pane.querySelector("line"), pulse = pane.querySelector("circle"), nodes = [...pane.querySelectorAll(".node")];
+    o.upd.push((t) => {
+      const lp = prog(t, o.at(0, n), Math.max(.6, o.at(n - 1, n) - o.at(0, n) + .3), easeInOut); line.setAttribute("stroke-dashoffset", 100 * (1 - lp));
+      const pp = ((t - o.t0) * .55) % 1; pulse.setAttribute("cy", top + 64 + pp * (n - 1) * gap); pulse.style.opacity = lp > .98 ? .9 : 0;
+      nodes.forEach((el, j) => { const s = spring(t - o.at(j, n), SP.settle); el.style.opacity = clamp(s * 1.3); el.style.transform = `translateX(${(1 - s) * 80}px)`;
+        const st = el.querySelector(".sm"), sp = prog(t, o.at(j, n) + .4, .5); st.style.opacity = sp; const d = st.querySelector(".dot"), ph = (t * 1.1 + j * .2) % 1; d.style.setProperty("--ring", (1 - ph) * .6); d.style.setProperty("--rs", 1 + ph * 1.2); });
+    });
+  },
+  // Bento: one hero tile + smaller tiles, each settling on a spring, 0.2s apart. Values are labels, never invented results.
+  bento(pane, o, cfg) {
+    const items = (cfg.items || []).slice(0, 4), W = 786, G = 24, H = AVAIL(o.k);
+    const pos = [[0, 0, W, H * .42], [0, H * .42 + G, (W - G) / 2, H * .58 - G], [(W + G) / 2, H * .42 + G, (W - G) / 2, (H * .58 - G * 2) / 2], [(W + G) / 2, H * .42 + G + (H * .58 - G * 2) / 2 + G, (W - G) / 2, (H * .58 - G * 2) / 2]];
+    pane.innerHTML = items.map((it, j) => { const [x, y, w, h] = pos[j];
+      return `<div class="tile" style="left:${56 + x}px;top:${56 + y}px;width:${w}px;height:${h}px"><div class="row"><span class="dot ${j ? "cy" : "em"}"></span><span class="lab">${esc(it.label || "")}</span></div><div class="val" style="${j ? "font-size:50px" : ""}">${fmt(it.value || it)}</div></div>`; }).join("");
+    const tiles = [...pane.children];
+    o.upd.push((t) => tiles.forEach((el, j) => { const s = spring(t - o.at(j, items.length), j ? SP.settle : SP.heavy); el.style.opacity = clamp(s * 1.3); el.style.transform = `translateY(${(1 - s) * 70 + Math.sin(t * .9 + j) * 4}px) scale(${.96 + .04 * s})`;
+      const d = el.querySelector(".dot"), ph = (t * 1.1 + j * .25) % 1; d.style.setProperty("--ring", (1 - ph) * .6); d.style.setProperty("--rs", 1 + ph * 1.2); }));
+  },
+  // Chat: bubbles arrive with a typing indicator before each "them" line.
+  chat(pane, o, cfg) {
+    const items = (cfg.items || []).slice(0, 4);
+    let y = 60; pane.innerHTML = items.map((it) => { const b = `<div class="bubble ${it.from === "us" ? "us" : "them"}" style="top:${y}px">${fmt(it.text || it)}</div>`; y += 60 + Math.ceil(String(it.text || it).length / 26) * 46 + 40; return b; }).join("");
+    const els = [...pane.children];
+    o.upd.push((t) => els.forEach((el, j) => { const s = spring(t - o.at(j, items.length), SP.pop); el.style.opacity = clamp(s * 1.4); el.style.transform = `translateY(${(1 - s) * 40}px) scale(${.9 + .1 * s})`; el.style.transformOrigin = el.classList.contains("us") ? "right bottom" : "left bottom"; }));
+  },
+  // Checklist: rows slide in, boxes fill emerald and the tick draws.
+  checklist(pane, o, cfg) {
+    const items = (cfg.items || []).slice(0, 5);
+    pane.innerHTML = (cfg.title ? `<div class="lab" style="position:absolute;left:56px;top:58px">${esc(cfg.title)}</div>` : "") + items.map((it, j) => `<div class="check" style="top:${(cfg.title ? 140 : 70) + j * Math.min(170, (AVAIL(o.k) - (cfg.title ? 140 : 70)) / Math.max(items.length, 1))}px"><span class="box">${tick.replace("VAR", 100)}</span><span>${fmt(it.label || it)}</span></div>`).join("");
+    const rows = [...pane.querySelectorAll(".check")];
+    o.upd.push((t) => rows.forEach((el, j) => { const t0 = o.at(j, items.length), s = spring(t - t0, SP.settle), f = prog(t, t0 + .35, .45);
+      el.style.opacity = clamp(s * 1.3); el.style.transform = `translateX(${(1 - s) * 70}px)`;
+      const bx = el.querySelector(".box"); bx.style.background = `rgba(16,185,129,${f})`; bx.style.borderColor = f > .5 ? "transparent" : "rgba(255,255,255,.1)"; bx.querySelector("path").setAttribute("stroke-dashoffset", 100 * (1 - prog(t, t0 + .5, .4))); }));
+  },
+  // Dashboard: label row + bars that grow on springs (decorative heights, no numbers shown).
+  dashboard(pane, o, cfg) {
+    const items = (cfg.items || []).slice(0, 6), n = items.length;
+    pane.innerHTML = `<div class="lab" style="position:absolute;left:56px;top:58px">${esc(cfg.title || "This week")}</div>`
+      + items.map((it, j) => `<div class="bar" style="left:${70 + j * (700 / n)}px;height:${280 + rnd(j + 3) * 420}px"></div><div class="lab" style="position:absolute;left:${60 + j * (700 / n)}px;bottom:44px;width:${700 / n}px;text-align:center;font-size:22px">${esc(it.label || it)}</div>`).join("");
+    const bars = [...pane.querySelectorAll(".bar")];
+    o.upd.push((t) => bars.forEach((el, j) => { const s = spring(t - o.at(j, items.length), SP.settle); el.style.transform = `scaleY(${Math.max(.001, s) * (1 + Math.sin(t * 1.3 + j) * .015)})`; }));
+  },
+  // Proof: big offer line, then pills staggered 0.2s, each with a pulsing dot.
+  proof(pane, o, cfg) {
+    const pills = (cfg.pills || cfg.items || []).slice(0, 4);
+    pane.innerHTML = (cfg.offer ? `<div class="offer" style="position:absolute;left:56px;top:80px">${esc(cfg.offer).replace(/\/(\w+)/, "<small>/$1</small>")}</div>` : "")
+      + pills.map((p, j) => `<div class="pill" style="left:56px;top:${(cfg.offer ? 270 : 80) + j * Math.min(160, (AVAIL(o.k) - (cfg.offer ? 270 : 80)) / Math.max(pills.length, 1))}px"><span class="dot ${j % 2 ? "cy" : "em"}"></span>${fmt(p.label || p)}</div>`).join("");
+    const off = pane.querySelector(".offer"), ps = [...pane.querySelectorAll(".pill")];
+    o.upd.push((t) => {
+      if (off) { const s = spring(t - (o.t0 + .2), SP.hero); off.style.opacity = clamp(s * 1.5); off.style.transform = `translateY(${(1 - s) * 50}px) scale(${.92 + .08 * Math.min(s, 1.06)})`; off.style.transformOrigin = "left center"; }
+      ps.forEach((el, j) => { const s = spring(t - Math.max(o.t0 + .55 + j * .07, o.at(j + 1, pills.length + 1)), SP.pop); el.style.opacity = clamp(s * 1.4); el.style.transform = `translateX(${(1 - s) * -60}px) translateY(${Math.sin(t * .8 + j) * 3}px)`;
+        const d = el.querySelector(".dot"), ph = (t * 1.1 + j * .25) % 1; d.style.setProperty("--ring", (1 - ph) * .6); d.style.setProperty("--rs", 1 + ph * 1.2); });
+    });
+  },
+  // End card: logo (hero spring), tagline, locations, pulsing CTA pill, url.
+  cta(pane, o, cfg) {
+    const e = cfg.end || {};
+    pane.style.cssText += ";display:flex;flex-direction:column;align-items:center;justify-content:center;gap:44px;text-align:center";
+    pane.innerHTML = `<img src="${R.logo}" style="height:150px"><div style="font:800 64px/1.1 Grotesk;letter-spacing:-1.5px;max-width:640px">${fmt(e.line || "Software. Data. Network. Security.")}</div>
+      <div class="loc">${esc(e.locations || "Ajman • Dubai • Sharjah")}</div><div class="cta"><span class="dot" style="background:#04212A;color:#04212A"></span>${esc(e.cta || "Comment \"DEMO\"")}</div><div class="loc" style="letter-spacing:.06em;text-transform:none">${esc(e.url || "zenstaxit.net")}</div>`;
+    const kids = [...pane.children], btn = pane.querySelector(".cta");
+    o.upd.push((t) => { kids.forEach((el, j) => { const s = spring(t - (o.t0 + .25 + j * .09), j ? SP.settle : SP.hero); el.style.opacity = clamp(s * 1.4); el.style.transform = `translateY(${(1 - s) * 50}px)`; });
+      const ph = ((t - o.t0) * .9) % 1; btn.style.setProperty("--ring", (1 - ph) * .8); btn.style.setProperty("--rs", 1 + ph * .12); });
+  },
+};
+UI.hook = UI.alerts;
+// Signature transformations (charlie947 recipes): one object becomes another, a ghost of the start stays, brackets lock
+// on before anything moves, nodes answer when a pulse arrives, and a second wave keeps the hold alive.
+// "zoom": one tile lifts out of a dashboard and fills the card. items: 3 tiles {label, value}; the first is the focus.
+UI.zoom = (pane, o, cfg) => {
+  const items = (cfg.items || []).slice(0, 3), H = AVAIL(o.k), W = 786;
+  const tw = (W - 40) / 3, th = 200, ty = 90;
+  const tiles = items.map((it, j) => `<div class="tile" style="left:${56 + j * (tw + 20)}px;top:${ty}px;width:${tw}px;height:${th}px;padding:24px"><div class="lab" style="font-size:20px">${esc(it.label || "")}</div><div class="val" style="font-size:34px">${fmt(it.value || it)}</div></div>`).join("");
+  const bars = Array.from({ length: 7 }, (_, j) => `<div class="bar" style="left:${80 + j * 104}px;bottom:96px;width:70px;height:${120 + rnd(j + 9) * 200}px;opacity:.5"></div>`).join("");
+  const f = items[0] || {};
+  pane.innerHTML = `<div class="lab" style="position:absolute;left:56px;top:40px">${esc(cfg.title || "Dashboard")}</div>${tiles}${bars}
+    <div class="ghost" style="left:56px;top:${ty}px;width:${tw}px;height:${th}px;opacity:0"></div>
+    ${[0, 1, 2, 3].map((q) => `<div class="brk" style="border-${q < 2 ? "top" : "bottom"}-width:5px;border-${q % 2 ? "right" : "left"}-width:5px"></div>`).join("")}
+    ${[0, 1].map(() => `<div class="guide"></div>`).join("")}
+    <div class="detail" style="left:56px;top:${ty}px;width:${tw}px;height:${th}px"><div style="padding:56px"><div class="row"><span class="dot em"></span><span class="lab">${esc(f.label || "")}</span></div>
+      <div style="font:700 96px/1 Grotesk;letter-spacing:-.03em;margin-top:40px" class="dv">${fmt(f.value || "")}</div>${cfg.note ? `<div class="sub" style="margin-top:30px">${fmt(cfg.note)}</div>` : ""}</div></div>`;
+  const tileEls = [...pane.querySelectorAll(".tile")], barEls = [...pane.querySelectorAll(".bar")], ghost = pane.querySelector(".ghost"), brks = [...pane.querySelectorAll(".brk")], guides = [...pane.querySelectorAll(".guide")], det = pane.querySelector(".detail"), dIn = det.firstElementChild;
+  const A = { x: 56, y: ty, w: tw, h: th }, B = { x: 56, y: 340, w: W, h: H - 340 - 20 };
+  o.upd.push((t) => {
+    const t0 = o.at(0, 3);
+    tileEls.forEach((el, j) => { const s = spring(t - (o.t0 + .15 + j * .07), SP.settle); el.style.opacity = clamp(s * 1.3) * (j ? 1 - .6 * prog(t, t0 + .3, .6) : 1); el.style.transform = `translateY(${(1 - s) * 40}px)`; });
+    barEls.forEach((el, j) => { el.style.transform = `scaleY(${Math.max(.001, spring(t - (o.t0 + .3 + j * .05), SP.settle))})`; el.style.opacity = .5 * (1 - .7 * prog(t, t0 + .3, .6)); });
+    // brackets snap round the focus tile, then ride out to the big card
+    const bs = spring(t - t0, SP.pop), g = spring(t - (t0 + .45), SP.heavy), R = { x: lerp(A.x, B.x, g), y: lerp(A.y, B.y, g), w: lerp(A.w, B.w, g), h: lerp(A.h, B.h, g) };
+    const pad = 14 + (1 - bs) * 40;
+    brks.forEach((el, q) => { el.style.left = `${(q % 2 ? R.x + R.w + pad - 34 : R.x - pad)}px`; el.style.top = `${(q < 2 ? R.y - pad : R.y + R.h + pad - 34)}px`; el.style.opacity = clamp(bs * 1.4); });
+    det.style.left = `${R.x}px`; det.style.top = `${R.y}px`; det.style.width = `${R.w}px`; det.style.height = `${R.h}px`; det.style.opacity = g > .02 ? 1 : 0;
+    dIn.style.opacity = prog(t, t0 + .75, .5); dIn.style.transform = `translateY(${(1 - prog(t, t0 + .75, .5)) * 30}px)`;
+    ghost.style.opacity = .9 * prog(t, t0 + .45, .4);  // the dashed ghost of where it came from
+    [[A.x, A.y + A.h, R.x, R.y + R.h], [A.x + A.w, A.y + A.h, R.x + R.w, R.y + R.h]].forEach(([x1, y1, x2, y2], k) => { const el = guides[k], dx = x2 - x1, dy = y2 - y1;
+      el.style.left = `${x1}px`; el.style.top = `${y1}px`; el.style.width = `${Math.hypot(dx, dy)}px`; el.style.transform = `rotate(${Math.atan2(dy, dx)}rad)`; el.style.opacity = g > .05 ? .9 * (1 - prog(t, t0 + 1.6, .6)) : 0; });
+    const d = det.querySelector(".dot"), ph = (t * 1.1) % 1; d.style.setProperty("--ring", (1 - ph) * .7); d.style.setProperty("--rs", 1 + ph * 1.4);
+  });
+};
+// "paths": pulses leave one source, light three channels, then flow into one result; nodes answer on arrival.
+// items: {from, channels: [3], to}
+UI.paths = (pane, o, cfg) => {
+  const it = cfg.items && !Array.isArray(cfg.items) ? cfg.items : cfg, ch = (it.channels || []).slice(0, 3), H = AVAIL(o.k), n = ch.length;
+  const P = { s: [449, 120], c: ch.map((_, j) => [449 + (j - 1) * 260, H * .48]), r: [449, H - 70] };
+  const curve = (a, b) => `M${a[0]} ${a[1]} C${a[0]} ${(a[1] + b[1]) / 2} ${b[0]} ${(a[1] + b[1]) / 2} ${b[0]} ${b[1]}`;
+  const ds = [...P.c.map((c) => curve(P.s, c)), ...P.c.map((c) => curve(c, P.r))];
+  pane.innerHTML = `<svg style="position:absolute;left:0;top:0" width="898" height="${H + 112}">${ds.map((d) => `<path d="${d}" fill="none" stroke="rgba(255,255,255,.08)" stroke-width="3"/>`).join("")}
+    ${ds.map((d) => `<path class="lit" d="${d}" fill="none" stroke="#06B6D4" stroke-width="4" pathLength="100" stroke-dasharray="100" stroke-dashoffset="100"/>`).join("")}
+    ${ds.map(() => `<circle class="pu" r="10" fill="#06B6D4" style="opacity:0"/>`).join("")}</svg>
+    <div class="pnode" style="left:${P.s[0]}px;top:${P.s[1]}px"><span class="ring"></span>${esc(it.from || "")}</div>
+    ${ch.map((c, j) => `<div class="pnode" style="left:${P.c[j][0]}px;top:${P.c[j][1]}px;font-size:26px"><span class="ring"></span>${esc(c)}</div>`).join("")}
+    <div class="pnode" style="left:${P.r[0]}px;top:${P.r[1]}px;background:rgba(16,185,129,.12);border-color:rgba(16,185,129,.5)"><span class="ring" style="border-color:#10B981"></span>${esc(it.to || "")}</div>`;
+  const lit = [...pane.querySelectorAll(".lit")], pu = [...pane.querySelectorAll(".pu")], nodes = [...pane.querySelectorAll(".pnode")];
+  o.upd.push((t) => {
+    const t0 = o.at(0, 3);
+    nodes.forEach((el, j) => { const s = spring(t - (o.t0 + .15 + j * .07), SP.pop); el.style.opacity = clamp(s * 1.4); el.style.transform = `translate(-50%,-50%) scale(${.85 + .15 * s})`; });
+    // two waves: the first draws the lines (the pulse draws the line, it doesn't switch on), the second keeps the hold alive
+    lit.forEach((el, k) => {
+      const first = k < n, off = first ? k * .14 : .9 + (k - n) * .14, len = el.getTotalLength();
+      const p0 = prog(t, t0 + off, .8, easeInOut), p1 = prog(t, t0 + 1.9 + off, .8, easeInOut);
+      el.setAttribute("stroke-dashoffset", 100 * (1 - p0));
+      if (!first) el.setAttribute("stroke", p0 > .5 ? "#10B981" : "#06B6D4");
+      const live = p0 > 0 && p0 < 1 ? p0 : p1 > 0 && p1 < 1 ? p1 : -1, c = pu[k];
+      if (live >= 0) { const pt = el.getPointAtLength(len * live); c.setAttribute("cx", pt.x); c.setAttribute("cy", pt.y); c.style.opacity = 1; } else c.style.opacity = 0;
+      const target = first ? nodes[1 + k] : nodes[nodes.length - 1], ring = target.querySelector(".ring");
+      ring.style.opacity = 0;
+      [t0 + off + .8, t0 + 1.9 + off + .8].forEach((at) => { const ph = (t - at) / .6; if (ph >= 0 && ph < 1) { ring.style.opacity = 1 - ph; ring.style.transform = `scale(${1 + ph * .35})`; } });
+    });
+  });
+};
+// "screen": a CRM screen rebuilt in HTML; a cursor glides on a curve, pauses, clicks, and the row opens into its detail
+// (shared title), then a 1.6x zoom on the detail. items: 3-4 rows {name, status}; cfg.open = {title, lines: [2-3]}.
+UI.screen = (pane, o, cfg) => {
+  const rows = (cfg.items || []).slice(0, 4), H = AVAIL(o.k), op = cfg.open || {};
+  pane.style.padding = "0";
+  pane.innerHTML = `<div class="scr" style="position:absolute;inset:0;transform-origin:62% 32%"><div class="scr-side"><i class="on"></i><i></i><i></i><i></i></div>
+    <div class="lab" style="position:absolute;left:190px;top:40px">${esc(cfg.title || "Leads")}</div>
+    ${rows.map((r, j) => `<div class="srow" style="top:${100 + j * 128}px"><span class="av">${esc(String(r.name || r).slice(0, 2).toUpperCase())}</span><span>${esc(r.name || r)}</span><span class="st">${esc(r.status || "")}</span></div>`).join("")}
+    <div class="ghost" style="left:190px;top:100px;width:668px;height:108px;opacity:0"></div>
+    <div class="detail" style="opacity:0"><div style="padding:44px"><div class="dt" style="font:700 52px/1.1 Grotesk;letter-spacing:-.02em">${esc(op.title || (rows[0] && (rows[0].name || rows[0])) || "")}</div>
+      ${(op.lines || []).slice(0, 3).map((l, j) => `<div class="row dl" style="margin-top:${j ? 22 : 40}px;font:500 34px/1.3 Grotesk"><span class="dot ${j ? "cy" : "em"}"></span>${fmt(l)}</div>`).join("")}</div></div>
+    <div class="ripple"></div>
+    <svg class="cursor" viewBox="0 0 24 24"><path d="M4 2l16 9-7 2-3 7z" fill="#F8FAFC" stroke="#0B0F19" stroke-width="1.5" stroke-linejoin="round"/></svg></div>`;
+  const scr = pane.querySelector(".scr"), rowEls = [...pane.querySelectorAll(".srow")], det = pane.querySelector(".detail"), dl = [...pane.querySelectorAll(".dl")], cur = pane.querySelector(".cursor"), rip = pane.querySelector(".ripple"), ghost = pane.querySelector(".ghost");
+  const A = { x: 190, y: 100, w: 668, h: 108 }, B = { x: 190, y: 90, w: 668, h: Math.min(H - 60, 560) };
+  o.upd.push((t) => {
+    rowEls.forEach((el, j) => { const s = spring(t - (o.t0 + .2 + j * .08), SP.settle); el.style.opacity = clamp(s * 1.3); el.style.transform = `translateX(${(1 - s) * 60}px)`; });
+    const t0 = o.at(0, 3), mv = prog(t, t0, .45, easeInOut), click = t0 + .45 + 8 / 60;  // cursor travels ~27 frames, pauses 8, clicks
+    const p0 = [760, H - 40], p1 = [520, 160], cx = lerp(p0[0], p1[0], mv) - Math.sin(mv * Math.PI) * 90, cy = lerp(p0[1], p1[1], mv);
+    const press = t > click && t < click + .12 ? .88 : 1;
+    cur.style.transform = `translate(${cx}px, ${cy}px) scale(${press})`; cur.style.opacity = clamp((t - (o.t0 + .3)) * 4) * (1 - prog(t, click + .6, .3));
+    const rp = clamp((t - click) / .5); rip.style.left = `${p1[0]}px`; rip.style.top = `${p1[1]}px`; rip.style.opacity = t > click ? (1 - rp) : 0; rip.style.transform = `scale(${.4 + rp})`;
+    const g = spring(t - (click + .05), SP.heavy);
+    det.style.left = `${A.x}px`; det.style.top = `${lerp(A.y, B.y, g)}px`; det.style.width = `${A.w}px`; det.style.height = `${lerp(A.h, B.h, g)}px`; det.style.opacity = t > click ? 1 : 0;
+    rowEls.forEach((el) => (el.style.visibility = g > .3 ? "hidden" : "visible"));
+    ghost.style.opacity = t > click ? .8 * (1 - prog(t, click + 1.2, .5)) : 0;
+    dl.forEach((el, j) => { const s = spring(t - (click + .45 + j * .2), SP.settle); el.style.opacity = clamp(s * 1.3); el.style.transform = `translateY(${(1 - s) * 24}px)`; });
+    const z = prog(t, click + 1.1, .8, easeInOut) * (1 - prog(t, o.t1 - LEAD - EXIT - .5, .5, easeInOut)); scr.style.transform = `scale(${1 + .6 * z})`;  // 1.6x on the detail
+  });
+};
+// 3D hero scenes ("core" CRM/AI, "rack" network, "shield" security): the glass card becomes a caption under the 3D object.
+UI.core = UI.rack = UI.shield = (pane, o, cfg) => {
+  o.hero3d = cfg.kind;
+  pane.style.cssText += ";display:flex;align-items:center;gap:30px;padding:0 50px";
+  pane.innerHTML = `<span class="dot em"></span><div><div style="font:700 46px/1.1 Grotesk">${fmt(cfg.title || "")}</div>${cfg.items ? `<div class="lab" style="margin-top:10px">${(cfg.items || []).slice(0, 3).map((x) => esc(x.label || x)).join("  •  ")}</div>` : ""}</div>`;
+  const kids = [...pane.children];
+  o.upd.push((t) => { kids.forEach((el, j) => { const s = spring(t - (o.t0 + .5 + j * .08), SP.settle); el.style.opacity = clamp(s * 1.3); el.style.transform = `translateY(${(1 - s) * 30}px)`; });
+    const d = kids[0], ph = (t * 1.1) % 1; d.style.setProperty("--ring", (1 - ph) * .7); d.style.setProperty("--rs", 1 + ph * 1.4); });
+};
+
+// ---------------------------------------------------------------- build: each scene = headline + card pane, updated by setTime
+const scenes = S.map((sc, i) => {
+  const k = kindOf(sc), o = { sc, k, t0: starts[i], t1: starts[i] + sc.dur / 1000, upd: [] };
+  // Headline: masked line reveal, lines staggered 75ms.
+  const lines = String(sc.title || (sc.end && sc.end.line) || "").split("|").filter(Boolean);
+  const h = document.createElement("div"); h.className = "head" + (lines.join(" ").split(/\s+/).length > 5 ? " small" : "");
+  if (k === "cta") h.style.display = "none";
+  const EB = { hook: "the problem", ui: "how zenstax fixes it", hero: "built for the uae", proof: "why zenstax" };
+  const eb = sc.eyebrow || EB[k] || "";
+  h.innerHTML = (eb ? `<div class="eyebrow"><b>${String(i + 1).padStart(2, "0")} /</b> ${esc(eb)}</div>` : "") + lines.map((l) => `<div class="ln"><span class="li">${fmt(l)}</span></div>`).join("") + (sc.sub ? `<div class="sub">${fmt(sc.sub)}</div>` : "");
+  heads.appendChild(h); o.head = h;
+  const lis = [...h.querySelectorAll(".li")], sub = h.querySelector(".sub"), ebEl = h.querySelector(".eyebrow");
+  // Voiceover sync: row j of n lands when the voice reaches that part of the line (word times from make.py).
+  const ws = sc.words || [], s0 = ws.length ? ws[0].s / 1000 : .3, s1 = ws.length ? ws[ws.length - 1].e / 1000 : Math.max(1.2, sc.dur / 1000 - 1);
+  o.at = (j, n) => o.t0 + Math.max(.25, s0 + (s1 - s0) * .85 * j / Math.max(n, 1));
+  const instant = i === 0;  // the hook reads from frame one (learnings.md)
+  o.upd.push((t, out) => {
+    if (ebEl) { const p = instant ? 1 : prog(t, o.t0 - LEAD + .02, ENTER); ebEl.style.opacity = p * (1 - out); ebEl.style.transform = `translateY(${(1 - p) * 24}px)`; }
+    if (instant) { const pp = spring(t + 1 / 60, [9, 260, 1]); h.style.transform = `scale(${.9 + .1 * pp})`; h.style.transformOrigin = "0 0"; }  // hook pops in, readable on frame 1
+    lis.forEach((el, j) => { const p = instant ? 1 : prog(t, o.t0 - LEAD + .1 + j * .075, ENTER); el.style.transform = `translateY(${(1 - p) * 110 - out * 110}%)`; });
+    if (sub) { const p = prog(t, o.t0 + .35, ENTER); sub.style.opacity = p * (1 - out); sub.style.transform = `translateY(${(1 - p) * 30}px)`; }
+  });
+  // Card pane.
+  const pane = document.createElement("div"); pane.className = "pane"; card.appendChild(pane); o.pane = pane;
+  (UI[sc.ui?.kind] || UI[k] || UI.none)(pane, o, sc.ui || sc);
+  return o;
+});
+
+
+// ---------------------------------------------------------------- time
+const rectOf = (o) => ({ ...RECTS[o.k], ...(o.sc.rect || {}) });
+const lerp = (a, b, p) => a + (b - a) * p;
+const mesh = [["b1", "#06B6D4", 900, .16], ["b2", "#10B981", 800, .12], ["b3", "#1E3A8A", 1100, .22]].map(([id, c, size, a]) => {
+  const el = document.getElementById(id); el.style.cssText += `;width:${size}px;height:${size}px;background:${c};opacity:${a}`; return el; });
+const sdot = document.getElementById("sdot"), stext = document.getElementById("stext");
+window.setTime = (ms) => {
+  let wait = null;
+  const t = ms / 1000;
+  // Ambient (linear drift is allowed only here).
+  const push = 1 + .06 * (t / TOTAL);  // slow camera push-in across the whole Reel
+  document.getElementById("mesh").style.transform = `scale(${push})`;
+  mesh.forEach((el, i) => { el.style.transform = `translate(${300 * Math.sin(t * .11 + i * 2) + [-200, 500, 100][i]}px, ${400 * Math.cos(t * .09 + i) + [100, 900, 1500][i]}px)`; });
+  document.getElementById("grain").style.transform = `translate(${(Math.floor(t * 24) * 37) % 60}px, ${(Math.floor(t * 24) * 53) % 60}px)`;
+  const ph = (t * .8) % 1; sdot.style.setProperty("--ring", (1 - ph) * .7); sdot.style.setProperty("--rs", 1 + ph * 1.6);
+  // Which scene, and the card springing from the previous scene's shape to this one's.
+  let i = scenes.findIndex((o) => t < o.t1 - LEAD); if (i < 0) i = scenes.length - 1;
+  const cur = scenes[i], prev = scenes[i - 1];
+  const a = prev ? rectOf(prev) : { ...rectOf(cur), y: rectOf(cur).y + 160, h: rectOf(cur).h * .9 };
+  const b = rectOf(cur), s = prev ? spring(t - (cur.t0 - LEAD), SP.heavy) : (i === 0 ? 1 : spring(t, SP.heavy));
+  const fl = Math.sin(t * .7) * 6;
+  card.style.left = `${lerp(a.x, b.x, s)}px`; card.style.top = `${lerp(a.y, b.y, s) + fl}px`; card.style.width = `${lerp(a.w, b.w, s)}px`;
+  card.style.height = `${lerp(a.h, b.h, s)}px`; card.style.borderRadius = `${lerp(a.r, b.r, s)}px`;
+  stext.textContent = `ZENSTAX // ${String(Math.floor(t / 60)).padStart(2, "0")}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
+  if (HERO3D) wait = HERO3D(t);
+  // ---- Camera rig (docs/instagram/director.md section 7): everything on the stage is filmed by one virtual camera.
+  // 1) Gimbal breathing: ultra-subtle organic drift, so no frame is rigidly locked.
+  let tx = Math.sin(t * 1.1) * 2.5, ty = Math.cos(t * .9) * 2.5, rot = Math.sin(t * .7) * .35, sc = 1, blur = "";
+  // 2) Cinematic cuts: 220ms whip-pans (alternating left / up) or zoom-punches (1.0 -> 1.25), with a directional blur only in
+  //    the middle 100ms velocity peak; plus the punch-in kick that relaxes after the cut (retention pattern interrupt).
+  scenes.forEach((o, j) => {
+    if (!j) return;
+    const c = o.t0 - LEAD, dt = t - c;
+    if (dt > 0 && dt < 2.5) sc += .03 * spring(dt, SP.pop) * Math.exp(-dt * 1.3);
+    const u = (t - (c - .11)) / .22;  // 0..1 across the 220ms move, centred on the cut
+    if (u <= 0 || u >= 1) return;
+    const style = o.sc.cut || ["whip-x", "punch", "whip-y"][j % 3], peak = Math.abs(u - .5) < .227;  // middle ~100ms
+    const sw = Math.sin(Math.PI * u);  // 0 -> 1 -> 0
+    if (style === "punch") sc *= 1 + .25 * sw;
+    else if (style === "whip-y") ty += (u < .5 ? -1 : 1) * 180 * easeInOut(sw);
+    else tx += (u < .5 ? -1 : 1) * 220 * easeInOut(sw);
+    if (peak) blur = style === "whip-y" ? "url(#wby)" : style === "whip-x" ? "url(#wbx)" : "blur(3px)";
+  });
+  // 3) Impact micro-shake: 160ms damped trauma on heavy landings (the offer, the 3D hero arriving, a zoom detail landing).
+  (window.__impacts || (window.__impacts = scenes.flatMap((o) => o.k === "proof" ? [o.t0 + .2] : o.k === "hero" ? [o.t1 - Math.min(2.2, (o.t1 - o.t0) * .4)] : o.sc.ui?.kind === "zoom" ? [o.at(0, 3) + .9] : []))).forEach((at) => {
+    const d = t - at; if (d < 0 || d > .16) return;
+    const k = 9 * Math.exp(-28 * d) * Math.sin(d * 45); tx += k; ty -= k * .6; rot += k * .05;
+  });
+  const st = document.getElementById("stage");
+  st.style.transform = `translate(${tx.toFixed(2)}px, ${ty.toFixed(2)}px) rotate(${rot.toFixed(3)}deg) scale(${sc.toFixed(4)})`;
+  st.style.filter = blur;
+  scenes.forEach((o, j) => {
+    const visible = t >= o.t0 - LEAD - .05 && t < o.t1 + .05;
+    o.head.style.visibility = o.pane.style.visibility = visible ? "visible" : "hidden";
+    if (!visible) return;
+    const out = j < scenes.length - 1 ? prog(t, o.t1 - LEAD - EXIT, EXIT, easeIn) : 0;
+    o.pane.style.transform = `translateY(${-out * 140}px)`; o.pane.style.clipPath = `inset(0 0 ${out * 100}% 0)`;
+    o.upd.forEach((f) => f(t, out));
+  });
+  return wait;
+};
+// ---------------------------------------------------------------- 3D hero (three.js, MIT; rules: docs/instagram/director.md "3D")
+// Studio rig: hemisphere fill 0.4, white key 2.0 from top-left, cyan rim 3.5 behind the object, emerald point light pulsing
+// by the nodes. Physical materials only (frosted glass, matte obsidian metal, emissive data). Fog FogExp2(#070B14, .04).
+// Camera starts at a 3/4 isometric angle and pushes in on a damped curve; objects levitate and tilt (never spin 360).
+let HERO3D = null;
+// BAKE (scripts/reels/bake3d.mjs): render only the 3D world, full quality (real glass transmission, full-res bloom), with
+// empty glass panels, and report where each panel's face lands on screen so a Reel can lay sharp HTML text onto it.
+// Normal Reels then play the baked frames (window.REEL.baked) instead of running WebGL: ~10x cheaper on CI.
+const BAKE = !!window.REEL.bakeMode, BAKED = window.REEL.baked || {};
+const BAKE_DUR = 7.0, BAKE_FPS = 60;
+// Homography: the CSS matrix3d that maps a w x h box onto the quad p (4 screen points, clockwise from top-left).
+function quadMatrix(w, h, p) {
+  const [[x0, y0], [x1, y1], [x2, y2], [x3, y3]] = p;
+  const dx1 = x1 - x2, dx2 = x3 - x2, dy1 = y1 - y2, dy2 = y3 - y2, sx = x0 - x1 + x2 - x3, sy = y0 - y1 + y2 - y3;
+  const det = dx1 * dy2 - dx2 * dy1, g = (sx * dy2 - dx2 * sy) / det, hh = (dx1 * sy - sx * dy1) / det;
+  const a = x1 - x0 + g * x1, b = x3 - x0 + hh * x3, d = y1 - y0 + g * y1, e = y3 - y0 + hh * y3;
+  // scale the unit square to w x h
+  const m = [a / w, d / w, 0, g / w, b / h, e / h, 0, hh / h, 0, 0, 1, 0, x0, y0, 0, 1];
+  return `matrix3d(${m.map((v) => +v.toFixed(8)).join(",")})`;
+}
+function buildBaked() {
+  const img = document.getElementById("bakeimg"), box = document.getElementById("slabtxts");
+  scenes.filter((o) => o.hero3d && BAKED[o.hero3d]).forEach((o) => {
+    const labels = (o.sc.ui?.items || []).slice(0, 2).map((x) => x.label || x);
+    o.txt = labels.map((l, k) => { const d = document.createElement("div"); d.className = "slabtxt"; d.innerHTML = `<div class="n">0${k + 1}</div><div class="l">${esc(l)}</div>`; box.appendChild(d); return d; });
+  });
+  HERO3D = (t) => {
+    const o = scenes.find((s) => s.hero3d && BAKED[s.hero3d] && t >= s.t0 - LEAD - .05 && t < s.t1 + .05);
+    scenes.forEach((s) => (s.txt || []).forEach((d) => (d.style.display = "none")));
+    if (!o) { img.style.display = "none"; img.removeAttribute("data-f"); return null; }
+    const B = BAKED[o.hero3d], lt = t - o.t0, D = Math.max(1, o.t1 - o.t0), inn = prog(t, o.t0 - LEAD, .6), out = prog(t, o.t1 - LEAD - EXIT, EXIT, easeIn);
+    const f = Math.max(0, Math.min(B.frames - 1, Math.floor(clamp(lt / D) * (B.frames - 1))));  // the baked path, fitted to this scene
+    img.style.display = "block"; img.style.clipPath = `circle(${160 * inn * (1 - out)}% at 50% 80%)`;
+    const src = `/bake/${o.hero3d}/${String(f + 1).padStart(6, "0")}.jpg`;
+    (B.corners[f] || []).forEach((q, k) => { const d = o.txt[k]; if (!d || !q.every((c) => c[2])) return;
+      d.style.display = "block"; d.style.transform = quadMatrix(1024, 560, q); });
+    box.style.clipPath = img.style.clipPath;
+    if (img.getAttribute("src") !== src) { img.setAttribute("src", src); return img.decode().catch(() => null); }
+    return null;
+  };
+}
+async function buildHero() {
+  if (!scenes.some((o) => o.hero3d)) return;
+  if (!BAKE && scenes.filter((o) => o.hero3d).every((o) => BAKED[o.hero3d])) return buildBaked();
+  const THREE = await import("three"), { RoomEnvironment } = await import("/vendor/RoomEnvironment.js");
+  const canvas = document.getElementById("gl");
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false, preserveDrawingBuffer: true });
+  // 3D draws at 0.75x (810x1440) and the canvas is scaled up by CSS: software WebGL on CI is the render bottleneck.
+  const RW = BAKE ? 1080 : 810, RH = BAKE ? 1920 : 1440;
+  renderer.setPixelRatio(1); renderer.setSize(RW, RH, false); renderer.setClearColor(0x070b14, 1);
+  const { EffectComposer } = await import("/vendor/addons/postprocessing/EffectComposer.js"), { RenderPass } = await import("/vendor/addons/postprocessing/RenderPass.js");
+  const { UnrealBloomPass } = await import("/vendor/addons/postprocessing/UnrealBloomPass.js"), { OutputPass } = await import("/vendor/addons/postprocessing/OutputPass.js");
+  renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.1; renderer.transmissionResolutionScale = .5; renderer.outputColorSpace = THREE.SRGBColorSpace;
+  const scene = new THREE.Scene(); scene.fog = new THREE.FogExp2(0x070b14, 0.04); scene.background = new THREE.Color(0x070b14);
+  const pm = new THREE.PMREMGenerator(renderer); scene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture; scene.environmentIntensity = .35;
+  const cam = new THREE.PerspectiveCamera(30, 1080 / 1920, .1, 100); scene.add(cam);
+  const composer = new EffectComposer(renderer); composer.setPixelRatio(1); composer.setSize(RW, RH);
+  composer.addPass(new RenderPass(scene, cam)); composer.addPass(new UnrealBloomPass(new THREE.Vector2(RW / 2, RH / 2), .55, .45, 1.05)); composer.addPass(new OutputPass());
+  scene.add(new THREE.HemisphereLight(0xcfe8ff, 0x070b14, .4));
+  const key = new THREE.DirectionalLight(0xffffff, 2.0); key.position.set(-5, 7, 6); scene.add(key);
+  const rim = new THREE.DirectionalLight(0x06b6d4, 3.5); rim.position.set(1.5, 2.5, -7); scene.add(rim); scene.add(rim.target);
+  const acc = new THREE.PointLight(0x10b981, 6, 9, 2); acc.position.set(1.8, .6, 1.6); scene.add(acc);
+  const M = {
+    glass: () => BAKE ? new THREE.MeshPhysicalMaterial({ color: 0xbfe9f2, transmission: .85, roughness: .15, thickness: .5, ior: 1.45, metalness: 0, transparent: true, emissive: 0x06b6d4, emissiveIntensity: .05 })
+      : new THREE.MeshPhysicalMaterial({ color: 0x9fd8e6, transmission: 0, opacity: .38, roughness: .15, ior: 1.45, metalness: .1, clearcoat: 1, clearcoatRoughness: .1, transparent: true, emissive: 0x06b6d4, emissiveIntensity: .06, depthWrite: false }),
+    metal: () => new THREE.MeshPhysicalMaterial({ color: 0x0f172a, metalness: .8, roughness: .25, clearcoat: .4 }),
+    glow: (c = 0x06b6d4, k = 1.8) => new THREE.MeshPhysicalMaterial({ color: c, emissive: c, emissiveIntensity: k, roughness: .4 }),
+    edge: (c = 0x06b6d4, o = .9) => new THREE.LineBasicMaterial({ color: c, transparent: true, opacity: o }),
+  };
+  const edges = (mesh, c, o) => mesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(mesh.geometry), M.edge(c, o)));
+  const ring = (r, tube, mat) => new THREE.Mesh(new THREE.TorusGeometry(r, tube, 12, 160), mat);
+  const builders = {
+    core() { const g = new THREE.Group(), live = [];
+      const slab = new THREE.Mesh(new THREE.BoxGeometry(2.6, 1.7, .1), M.glass()); edges(slab, 0x06b6d4, .8); g.add(slab);
+      [[-.85, .45, 1.2], [-.85, .1, .9], [-.85, -.25, 1.4], [.55, -.1, .7]].forEach(([x, y, w], i) => { const b = new THREE.Mesh(new THREE.BoxGeometry(w, .14, .04), M.glow(i === 3 ? 0x10b981 : 0x06b6d4, .9)); b.position.set(x + w / 2, y, .08); g.add(b); live.push(b); });
+      const rings = [2.0, 2.35, 2.7].map((r, i) => { const m = ring(r, .012, M.glow(0x06b6d4, 1.2)); m.rotation.set(Math.PI / 2 + (i - 1) * .35, i * .4, 0); g.add(m); return m; });
+      const nodes = rings.map((rg, i) => { const n = new THREE.Mesh(new THREE.SphereGeometry(.07, 24, 24), M.glow(i === 1 ? 0x10b981 : 0x06b6d4, 1.8)); rg.add(n); return n; });
+      return { g, tick(t) { rings.forEach((rg, i) => { const a = t * (.5 + i * .18) + i * 2; nodes[i].position.set(Math.cos(a) * [2, 2.35, 2.7][i], Math.sin(a) * [2, 2.35, 2.7][i], 0); nodes[i].scale.setScalar(1 + .25 * Math.sin(t * 4 + i)); });
+        live.forEach((b, i) => { b.material.emissiveIntensity = .7 + .5 * (.5 + .5 * Math.sin(t * 2.4 + i * 1.3)); }); } }; },
+    rack() { const g = new THREE.Group(), leds = [];
+      for (let i = 0; i < 5; i++) { const u = new THREE.Mesh(new THREE.BoxGeometry(2.2, .36, 1.5), M.metal()); u.position.y = (i - 2) * .42; edges(u, 0x1e293b, .9); g.add(u);
+        for (let j = 0; j < 4; j++) { const l = new THREE.Mesh(new THREE.BoxGeometry(.08, .05, .02), M.glow(j % 3 ? 0x06b6d4 : 0x10b981, 1.8)); l.position.set(-.9 + j * .16, (i - 2) * .42, .76); g.add(l); leds.push(l); } }
+      const beams = [-.6, 0, .6].map((x, i) => { const b = new THREE.Mesh(new THREE.CylinderGeometry(.012, .012, 2.6, 8), M.glow(0x06b6d4, 1.8)); b.position.set(x, 0, -.95); g.add(b); return b; });
+      const scan = new THREE.Mesh(new THREE.PlaneGeometry(2.8, .02), M.glow(0x06b6d4, 2.2)); scan.position.z = .8; g.add(scan);
+      return { g, tick(t) { leds.forEach((l, i) => { l.material.emissiveIntensity = (Math.sin(t * 6 + i * 2.1) > .2 ? 1.9 : .2); }); scan.position.y = Math.sin(t * 1.4) * 1.05; beams.forEach((b, i) => { b.material.emissiveIntensity = 1.2 + .6 * Math.sin(t * 3 + i); }); } }; },
+    shield() { const g = new THREE.Group();
+      const sh = new THREE.Shape(); sh.moveTo(0, 1.25); sh.bezierCurveTo(.55, 1.05, .95, 1.05, 1.1, 1.0); sh.lineTo(1.05, .1); sh.bezierCurveTo(1.0, -.6, .5, -1.0, 0, -1.3); sh.bezierCurveTo(-.5, -1.0, -1.0, -.6, -1.05, .1); sh.lineTo(-1.1, 1.0); sh.bezierCurveTo(-.95, 1.05, -.55, 1.05, 0, 1.25);
+      const body = new THREE.Mesh(new THREE.ExtrudeGeometry(sh, { depth: .18, bevelEnabled: true, bevelThickness: .05, bevelSize: .04, bevelSegments: 4, curveSegments: 48 }), M.glass()); body.position.z = -.09; edges(body, 0x06b6d4, .5); g.add(body);
+      const tickM = new THREE.Mesh(new THREE.TorusGeometry(.42, .05, 12, 64, Math.PI * 2), M.glow(0x10b981, 1.6)); tickM.position.z = .2; g.add(tickM);
+      const rings = [1.7, 2.05].map((r, i) => { const m = ring(r, .01, new THREE.MeshPhysicalMaterial({ color: 0x06b6d4, emissive: 0x06b6d4, emissiveIntensity: 1.4, transparent: true, opacity: .55 })); m.rotation.x = Math.PI / 2 + (i ? .5 : -.3); g.add(m); return m; });
+      const scan = new THREE.Mesh(new THREE.PlaneGeometry(2.6, .025), M.glow(0x06b6d4, 2.4)); scan.position.z = .3; g.add(scan);
+      return { g, tick(t) { rings.forEach((m, i) => { m.rotation.z = t * (i ? -.35 : .25); }); scan.position.y = -1.2 + ((t * .45) % 1) * 2.4; scan.material.opacity = 1; tickM.material.emissiveIntensity = 1.2 + .6 * Math.sin(t * 3); } }; },
+  };
+  // ---- glass camera fly-through (motion3js): each scene's points sit on frosted glass slabs at different depths, laterally
+  // offset so glass never has to refract glass; the text is a canvas plane 0.004 in front of the slab (renders after the
+  // glass, stays sharp). The camera holds on each slab with a slow drift, whips to the next on an expo curve with a small
+  // arc and roll, and lands on the hero object last.
+  const slabText = (label, k) => {
+    const c = document.createElement("canvas"); c.width = 1024; c.height = 560; const x = c.getContext("2d", { willReadFrequently: true });
+    x.fillStyle = "rgba(14,12,26,0.32)"; x.beginPath(); x.roundRect(8, 8, 1008, 544, 56); x.fill();
+    x.strokeStyle = "rgba(248,250,252,.85)"; x.lineWidth = 4; x.stroke();
+    x.fillStyle = "#06B6D4"; x.font = "500 44px Mono, monospace"; x.fillText(`0${k + 1}`, 72, 130);
+    x.fillStyle = "#F8FAFC"; x.font = "700 104px Grotesk, sans-serif";
+    const words = String(label).split(" "); let line = "", y = 290; const lines = [];
+    words.forEach((w) => { const tl = line ? line + " " + w : w; if (x.measureText(tl).width > 860 && line) { lines.push(line); line = w; } else line = tl; }); lines.push(line);
+    lines.slice(0, 2).forEach((l, j) => x.fillText(l, 72, y + j * 116));
+    const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8; return tex;
+  };
+  const SPOTS = [[-1.1, .5, 0], [1.2, -.2, -16], [-.9, .35, -32]];  // >=14 units apart, so the last panel is behind the camera
+  const made = {};
+  scenes.filter((o) => o.hero3d).forEach((o) => {
+    const b = made[o.hero3d] || (made[o.hero3d] = builders[o.hero3d]()); scene.add(b.g); o.h3 = b;
+    const labels = BAKE ? ["", ""] : (o.sc.ui?.items || []).slice(0, o.t1 - o.t0 > 5.6 ? 3 : 2).map((x) => x.label || x);  // ~1s per hold
+    o.slabs = labels.map((label, k) => {
+      const grp = new THREE.Group(), slab = new THREE.Mesh(new THREE.BoxGeometry(2.4, 1.32, .08), M.glass()); edges(slab, 0x06b6d4, .7); grp.add(slab);
+      if (!BAKE) { const ui = new THREE.Mesh(new THREE.PlaneGeometry(2.3, 1.26), new THREE.MeshBasicMaterial({ map: slabText(label, k), transparent: true, depthWrite: false })); ui.position.z = .044; grp.add(ui); }
+      grp.position.set(...SPOTS[k]); scene.add(grp); return grp;
+    });
+    o.heroPos = new THREE.Vector3(0, 0, -16 * o.slabs.length);
+  });
+  const v3 = (x, y, z) => new THREE.Vector3(x, y, z);
+  const easeInOutExpo = (x) => (x <= 0 ? 0 : x >= 1 ? 1 : x < .5 ? Math.pow(2, 20 * x - 10) / 2 : (2 - Math.pow(2, -20 * x + 10)) / 2);
+  HERO3D = (t) => {
+    const o = scenes.find((s) => s.hero3d && t >= s.t0 - LEAD - .05 && t < s.t1 + .05);
+    if (!o) { canvas.style.opacity = 0; canvas.style.clipPath = "circle(0% at 50% 80%)"; return; }
+    const lt = t - o.t0, inn = prog(t, o.t0 - LEAD, .6), out = prog(t, o.t1 - LEAD - EXIT, EXIT, easeIn);
+    canvas.style.opacity = 1; const r = BAKE ? 200 : 160 * inn * (1 - out); canvas.style.clipPath = `circle(${r}% at 50% 80%)`;
+    Object.values(made).forEach((b) => (b.g.visible = b === o.h3));
+    scenes.forEach((s) => (s.slabs || []).forEach((g) => (g.visible = s === o)));
+    // Camera timeline: holds on each slab, then the hero; whips of 0.55s between holds.
+    const stops = [...o.slabs.map((g) => ({ at: g.position.clone(), off: v3(.7, .45, 9.8), hero: false })), { at: o.heroPos.clone(), off: v3(4.2, 2.4, 12.0), hero: true }];
+    const D = BAKE ? BAKE_DUR : Math.max(1, o.t1 - o.t0), W = .55, hold = BAKE ? 1.4 : (D - W * (stops.length - 1)) / stops.length;
+    let k = 0, wp = 0;
+    for (let i = 0; i < stops.length; i++) { const end = (i + 1) * hold + i * W; if (lt < end || i === stops.length - 1) { k = i; wp = 0; break; } if (lt < end + W) { k = i; wp = (lt - end) / W; break; } }
+    const A = stops[k], B = stops[Math.min(k + 1, stops.length - 1)], e = easeInOutExpo(clamp(wp));
+    const holdT = clamp((lt - (k * (hold + W))) / Math.max(hold, .1));
+    const drift = v3(-.25 * holdT, .1 * holdT, -.35 * holdT);  // slow drift inside the hold
+    const pos = A.at.clone().add(A.off).add(drift).lerp(B.at.clone().add(B.off), e);
+    pos.x += Math.sin(e * Math.PI) * 1.2;  // a small arc during the whip
+    const look = A.at.clone().lerp(B.at, e); look.y += 0.25 * (A.hero || (e > .5 && B.hero) ? 3.2 : 1);
+    cam.position.copy(pos); cam.lookAt(look); cam.rotation.z += Math.sin(e * Math.PI) * .06;  // and a little roll
+    const g = o.h3.g; g.position.copy(o.heroPos); g.position.y += Math.sin(t * 2) * .12;
+    g.rotation.y = -.25 + .25 * spring(lt, SP.settle) + Math.sin(t * .6) * .12; g.rotation.x = Math.sin(t * .5) * .06;
+    o.slabs.forEach((sg, i) => { sg.position.y = SPOTS[i][1] + Math.sin(t * 1.6 + i) * .05; sg.rotation.y = .18 * Math.sin(t * .5 + i) - .12; });
+    acc.position.copy(o.heroPos).add(v3(1.8, .6, 1.6)); acc.intensity = 4 + 3 * (.5 + .5 * Math.sin(t * 3));
+    rim.position.copy(o.heroPos).add(v3(1.5, 2.5, -7)); rim.target.position.copy(o.heroPos); rim.target.updateMatrixWorld();
+    o.h3.tick(t);
+    composer.render();
+    if (BAKE) {  // where each panel's text face lands on screen this frame (for the HTML text overlay)
+      window.__corners = o.slabs.map((sg) => [[-1.15, .63], [1.15, .63], [1.15, -.63], [-1.15, -.63]].map(([x, y]) => {
+        const v = new THREE.Vector3(x, y, .044); sg.updateMatrixWorld(); v.applyMatrix4(sg.matrixWorld);
+        const c = v.clone().applyMatrix4(cam.matrixWorldInverse); const front = c.z < -.1; v.project(cam);
+        return [+((v.x + 1) / 2 * 1080).toFixed(1), +((1 - v.y) / 2 * 1920).toFixed(1), front ? 1 : 0]; }));
+    }
+  };
+  // warm-up: compile shaders before capture (motion3js)
+  scenes.filter((o) => o.hero3d).forEach((o) => HERO3D(o.t0 + .5)); HERO3D(-1);
+}
+// Sound cues for make.py: a whoosh into every cut, a pop as each UI row/pill lands (sounds start 2-3 frames early there).
+window.CUES = () => {
+  const cues = [];
+  scenes.forEach((o, i) => {
+    if (i) cues.push({ t: +(o.t0 - LEAD).toFixed(3), type: "whoosh" });
+    const ui = o.sc.ui || {}, n = (ui.items && ui.items.length) || (ui.pills && ui.pills.length) || 0;
+    if (o.k === "hero") return;
+    if (["zoom", "screen", "paths"].includes(ui.kind)) { cues.push({ t: +o.at(0, 3).toFixed(3), type: "pop" }); return; }
+    for (let j = 0; j < Math.min(n, 5); j++) cues.push({ t: +(o.k === "proof" ? Math.max(o.t0 + .55 + j * .07, o.at(j + 1, n + 1)) : o.at(j, n)).toFixed(3), type: "pop" });
+    if (o.k === "proof") cues.push({ t: +(o.t0 + .2).toFixed(3), type: "hit" });
+  });
+  return cues;
+};
+// Stills-first QA (render.mjs runs it before the full render): at each scene's settled moment, no headline may run into
+// the card or past the safe zone, and no text inside the card may overflow its box or fall below the card.
+window.QA = () => {
+  const issues = [], cr0 = () => card.getBoundingClientRect();
+  scenes.forEach((o, i) => {
+    window.setTime(Math.max(o.t0 + .3, o.t1 - LEAD - EXIT - .1) * 1000);
+    document.getElementById("stage").style.transform = "none";  // measure without the punch-in kick
+    const cr = cr0(), lr = [...o.head.querySelectorAll(".li, .eyebrow, .sub")].map((e) => { const r = document.createRange(); r.selectNodeContents(e); return r.getBoundingClientRect(); }).filter((r) => r.width);
+    const hb = lr.length ? { height: 1, bottom: Math.max(...lr.map((r) => r.bottom)), right: Math.max(...lr.map((r) => r.right)) } : { height: 0, bottom: 0, right: 0 };
+    if (o.k !== "cta" && o.k !== "hero" && hb.height && hb.bottom > cr.top - 8) issues.push(`scene ${i + 1} "${o.sc.title}": headline runs into the card (shorten the title)`);
+    if (hb.height && hb.right > SAFE.r + 4) issues.push(`scene ${i + 1}: headline goes past the right safe line`);
+    o.pane.querySelectorAll(".node > span:nth-child(2), .pill, .alert .t, .alert .b, .val, .check > span:last-child, .bubble").forEach((el) => {
+      const b = el.getBoundingClientRect();
+      if (el.scrollWidth > el.clientWidth + 2 || b.right > cr.right - 20) issues.push(`scene ${i + 1}: "${el.textContent.slice(0, 40)}" is too long for its box`);
+      if (b.bottom > cr.bottom - 10) issues.push(`scene ${i + 1}: "${el.textContent.slice(0, 40)}" falls below the card (fewer or shorter items)`);
+    });
+  });
+  window.setTime(0);
+  return [...new Set(issues)];
+};
+if (BAKE) document.body.classList.add("bake");
+window.READY = (document.fonts ? document.fonts.ready : Promise.resolve()).then(buildHero).then(() => { window.TOTAL = TOTAL * 1000; return window.TOTAL; });
+</script>
+</body>
+</html>

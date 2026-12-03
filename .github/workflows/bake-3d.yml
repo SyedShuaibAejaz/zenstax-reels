@@ -1,0 +1,56 @@
+# Bakes the 3D hero fly-throughs once at full quality (real glass transmission, full-res bloom, motion blur).
+# Run it by hand after changing the 3D scenes; the results are committed to reels/footage/3d and reused by every Reel.
+name: Bake 3D heroes
+on:
+  workflow_dispatch:
+    inputs:
+      kinds:
+        description: "Which heroes (space separated)"
+        required: false
+        default: "core rack shield"
+permissions:
+  contents: write
+jobs:
+  bake:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [core, rack, shield]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: engine
+      - uses: actions/checkout@v4
+        with:
+          repository: SyedShuaibAejaz/zenstax-crm
+          token: ${{ secrets.CRM_TOKEN }}
+          path: crm
+          fetch-depth: 1
+          sparse-checkout: |
+            assets
+            public/brand
+            scripts/reels
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install tools
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg > /dev/null
+          cd crm && npm install --no-save --no-audit --no-fund playwright && npx playwright install --with-deps chromium
+      - name: Bake
+        if: contains(inputs.kinds, matrix.kind)
+        run: |
+          rsync -a engine/reels/ crm/scripts/reels/
+          cd crm/scripts/reels && ./bake3d.sh ${{ matrix.kind }}
+          cp footage/3d/${{ matrix.kind }}.mp4 footage/3d/${{ matrix.kind }}.json "$GITHUB_WORKSPACE/engine/reels/footage/3d/"
+      - name: Commit the bake
+        if: contains(inputs.kinds, matrix.kind)
+        working-directory: engine
+        run: |
+          git config user.name "ZenStax bake"
+          git config user.email "autopilot@zenstaxit.net"
+          git add reels/footage/3d/${{ matrix.kind }}.*
+          git commit -q -m "Bake 3D hero: ${{ matrix.kind }}"
+          for i in 1 2 3 4 5; do git pull --rebase -q origin main && git push -q origin HEAD:main && break; sleep $((RANDOM % 20 + 5)); done

@@ -1,0 +1,21 @@
+{
+  "slug": "example-director-crm",
+  "formula": "director",
+  "style": "director",
+  "format": "problem-solution",
+  "product": "crm-real-estate",
+  "concept": "Real estate leads go cold in WhatsApp; the ZenStax CRM keeps every enquiry moving.",
+  "pillar": "service",
+  "scenes": [
+    {"beat": "hook", "title": "Leads dying|in *WhatsApp*?", "say": "Real estate agents, how many leads went cold in WhatsApp this week?",
+     "ui": {"kind": "alerts", "items": [{"title": "Dubai Marina buyer", "body": "Asked for price. No reply", "when": "now"}, {"title": "Palm Jumeirah seller", "body": "Waiting since yesterday", "when": "1d"}, {"title": "Downtown investor", "body": "Lead went cold", "when": "3d"}]}},
+    {"beat": "solution", "title": "Every lead,|*one pipeline.*", "say": "With ZenStax CRM, every enquiry lands in one pipeline and gets a follow-up.",
+     "ui": {"kind": "workflow", "title": "ZenStax CRM", "items": [{"label": "Enquiry captured", "status": "Auto"}, {"label": "Matched to listing", "status": "Done"}, {"label": "Follow-up sent", "status": "Done"}, {"label": "Viewing booked", "status": "Live"}]}},
+    {"beat": "show", "title": "Built for|*UAE brokers.*", "say": "Share listings in one tap and keep your whole team on the same page.",
+     "ui": {"kind": "core", "title": "ZenStax CRM", "items": ["Leads", "Listings", "Follow-ups"]}},
+    {"beat": "proof", "title": "Why agents|*switch.*", "say": "It's three hundred and ninety nine dirhams a month, with a fourteen day free trial.",
+     "ui": {"kind": "proof", "offer": "AED 399/month", "pills": ["14-day free trial", "Fixed price", "Up to 5 users"]}},
+    {"beat": "cta", "say": "Comment ESTATE and we'll send you the link.",
+     "end": {"line": "Software. Data. Network. Security.", "cta": "Comment \"ESTATE\"", "url": "zenstaxit.net", "locations": "Ajman • Dubai • Sharjah"}}
+  ]
+}

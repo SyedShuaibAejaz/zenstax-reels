@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<script type="importmap">{"imports":{"three":"/vendor/three.module.min.js"}}</script>
+<style>
+  /* "Space" style, pass 2: every scene of the Reel is a flat panel (its frames come from pass 1, ad.html in "panels"
+     mode) floating in dark space, filmed by ONE continuous camera that flies from panel to panel. Rules from the
+     motion-design pack and docs/instagram/film-craft/motion-physics.md: the camera never parks and never reverses,
+     moves start and end at rest (inOutCubic), the end card is dead centre with no drift, motion blur = 8 sub-frames
+     over a 180 degree shutter, depth from fog. No grids, streaks or decorative layers (Shuaib, 23 Nov 2026). */
+  html, body { margin: 0; width: 1080px; height: 1920px; overflow: hidden; background: #050D18; }
+  canvas { position: absolute; inset: 0; width: 1080px; height: 1920px; }
+</style>
+</head>
+<body>
+<canvas id="out" width="1080" height="1920"></canvas>
+<script>window.SPACE = true;</script>
+<script type="module">
+import * as THREE from "three";
+
+const R = window.REEL, FPS = 30, W = 1080, H = 1920;
+const scenes = R.scenes, N = scenes.length;
+const starts = []; let acc = 0; for (const sc of scenes) { starts.push(acc); acc += sc.dur; }
+const TOTAL = acc;
+const SUB = R.sub || 8;                                   // sub-frames per frame
+const EXPOSURE = ((R.shutter || 180) / 360) * (1000 / FPS); // ms the virtual shutter is open
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true, alpha: false });
+renderer.setPixelRatio(1); renderer.setSize(W, H, false);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+const world = new THREE.Scene();
+const BG = 0x050D18;
+world.fog = new THREE.Fog(BG, 5200, 13000);              // distant panels fade into the dark: depth without clutter
+
+// Background: one soft radial light, nothing else.
+{
+  const c = document.createElement("canvas"); c.width = 540; c.height = 960; const g = c.getContext("2d");
+  const r = g.createRadialGradient(270, 380, 40, 270, 430, 820); r.addColorStop(0, "#10294A"); r.addColorStop(0.55, "#081629"); r.addColorStop(1, "#03080F");
+  g.fillStyle = r; g.fillRect(0, 0, 540, 960);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; world.background = t;
+}
+
+const FOV = 34;
+const DFILL = (H / 2) / Math.tan(THREE.MathUtils.degToRad(FOV / 2)); // distance at which a panel fills the frame height
+const FILL = 0.86;                                                  // panels fill 86% of the height at a hold
+const D = DFILL / FILL;
+const cam = new THREE.PerspectiveCamera(FOV, W / H, 10, 40000);
+
+// Rounded corners for every panel.
+const am = document.createElement("canvas"); am.width = 540; am.height = 960;
+{ const g = am.getContext("2d"); g.fillStyle = "#000"; g.fillRect(0, 0, 540, 960); g.fillStyle = "#fff"; g.beginPath(); g.roundRect(0, 0, 540, 960, 26); g.fill(); }
+const alphaTex = new THREE.CanvasTexture(am);
+
+// Stations: each panel sits further away, to the right and a little lower, turned a little more each time, so the
+// camera's journey turns one way only and the next panel always peeks in at the right edge.
+const panels = scenes.map((sc, i) => {
+  const tex = new THREE.Texture(); tex.colorSpace = THREE.SRGBColorSpace; tex.generateMipmaps = false; tex.minFilter = THREE.LinearFilter;
+  const mat = new THREE.MeshBasicMaterial({ map: tex, alphaMap: alphaTex, transparent: true, fog: true });
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(W, H), mat);
+  const last = i === N - 1;
+  const ry = -0.2 * i;
+  // Spacing is larger than the viewing distance D, so the camera flies PAST the panel it leaves (it slides off the
+  // left edge) instead of looking at the next panel through it.
+  m.position.set(i * 1750, -i * 120, -i * 4300); m.rotation.y = ry; m.visible = false; world.add(m);
+  // A thin cool edge behind each panel, so dark scenes still read as a screen floating in the dark (not a glow).
+  const rim = new THREE.Mesh(new THREE.PlaneGeometry(W + 10, H + 10), new THREE.MeshBasicMaterial({ color: 0x3A5677, alphaMap: alphaTex, transparent: true, opacity: 0.55, fog: true }));
+  rim.position.set(0, 0, -3); m.add(rim);
+  const n = new THREE.Vector3(Math.sin(ry), 0, Math.cos(ry));
+  // Frames of this scene in the flat pass (one frame in from each edge, where the scene is fully on).
+  const f0 = Math.ceil((starts[i] / 1000) * FPS) + 1, f1 = Math.floor(((starts[i] + sc.dur) / 1000) * FPS) - 1;
+  return { m, tex, n, f0, f1: Math.max(f0, f1), loaded: -1, last };
+});
+
+const clamp = (v) => Math.max(0, Math.min(1, v));
+const inOutCubic = (k) => (k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2);
+const FLY_PRE = 550, FLY_POST = 750;  // the flight to the next panel starts 0.55 s before the cut, lands 0.75 s after
+
+// Pose at a station: u = 0..1 through its hold. The camera pushes in slowly (never pulls back); the end card holds
+// still and centred.
+function pose(i, u) {
+  const p = panels[i], dist = p.last ? D : D * (1 - 0.06 * u);
+  return { pos: p.m.position.clone().add(p.n.clone().multiplyScalar(dist)), target: p.m.position.clone() };
+}
+function camAt(ms) {
+  for (let k = 0; k < N - 1; k++) {
+    const c = starts[k + 1];
+    if (ms >= c - FLY_PRE && ms < c + FLY_POST) {
+      const u = inOutCubic((ms - (c - FLY_PRE)) / (FLY_PRE + FLY_POST)), a = pose(k, 1), b = pose(k + 1, 0);
+      return { pos: a.pos.lerp(b.pos, u), target: a.target.lerp(b.target, u), i: u < 0.5 ? k : k + 1 };
+    }
+  }
+  let i = 0; while (i < N - 1 && ms >= starts[i + 1]) i++;
+  const hs = i === 0 ? 0 : starts[i] + FLY_POST, he = i === N - 1 ? TOTAL : starts[i + 1] - FLY_PRE;
+  return { ...pose(i, clamp((ms - hs) / Math.max(1, he - hs))), i };
+}
+
+const frameUrl = (f) => `/panel/${String(f).padStart(6, "0")}.jpg`;
+async function loadInto(p, f) {
+  if (p.loaded === f) return;
+  const img = new Image(); img.src = frameUrl(f); await img.decode();
+  p.tex.image = img; p.tex.needsUpdate = true; p.loaded = f;
+}
+
+const out = document.getElementById("out").getContext("2d");
+window.setTime = async (ms) => {
+  const f = Math.round((ms / 1000) * FPS);
+  let cur = 0; while (cur < N - 1 && ms >= starts[cur + 1]) cur++;
+  // The current panel plays its own frames; the ones around it show their nearest frame. Only nearby panels draw.
+  await Promise.all(panels.map((p, j) => {
+    p.m.visible = j >= cur - 1 && j <= cur + 2;
+    if (!p.m.visible) return null;
+    return loadInto(p, j === cur ? Math.min(p.f1, Math.max(p.f0, f)) : j < cur ? p.f1 : p.f0);
+  }));
+  for (let s = 0; s < SUB; s++) {
+    const ts = Math.max(0, Math.min(TOTAL, ms - (EXPOSURE * (s + 0.5)) / SUB));
+    const c = camAt(ts);
+    cam.position.copy(c.pos); cam.lookAt(c.target);
+    renderer.render(world, cam);
+    out.globalAlpha = 1 / (s + 1); out.drawImage(renderer.domElement, 0, 0);
+  }
+  out.globalAlpha = 1;
+};
+window.TOTAL = TOTAL;
+window.READY = Promise.resolve(TOTAL);
+</script>
+</body>
+</html>

@@ -1,0 +1,1056 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<script type="importmap">{"imports":{"three":"/vendor/three.module.min.js"}}</script>
+<style>
+  /* "Ad" style: clean, centred type that blurs in, real footage, floating cards, light/dark scenes. */
+  :root { --navy: #071B31; --orange: #FF7A1A; --soft: #FFB37A; --red: #E5484D; --green: #1F9D63; }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 1080px; height: 1920px; overflow: hidden; background: var(--navy); }
+  body { font-family: Inter, Arial, sans-serif; position: relative; }
+  /* Backdrops. Dark: navy with a top spotlight. Light: a white studio with a soft floor. (The dot grid, 3D grid floor and
+     orange rings below are switched off: see "Clean backdrops".) Both move a little all the time (see the tickers at the end of build()). */
+  .bg { position: absolute; inset: 0; opacity: 0; overflow: hidden; }
+  .bg.dark { background: linear-gradient(#08182B, #050F1C 60%, #030912); opacity: 1; }
+  .bg.light { background: radial-gradient(90% 60% at 50% 42%, #FFFFFF 0%, #F3F5F7 45%, #D7DCE3 100%); }
+  .spot { position: absolute; left: 50%; top: -300px; width: 1400px; height: 1700px; margin-left: -700px;
+    background: radial-gradient(50% 60% at 50% 0%, rgba(255,255,255,.16), rgba(120,170,230,.06) 45%, transparent 75%); }
+  .dots { position: absolute; inset: -60px; background-image: radial-gradient(rgba(255,255,255,.13) 2px, transparent 2.5px); background-size: 44px 44px;
+    -webkit-mask-image: radial-gradient(70% 55% at 50% 45%, #000 30%, transparent 80%); }
+  .gfloorwrap { position: absolute; left: -1200px; right: -1200px; bottom: -200px; height: 1100px; perspective: 700px; perspective-origin: 50% 0%; overflow: hidden;
+    -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 45%); }
+  .gfloor { position: absolute; left: 0; right: 0; top: 0; height: 3000px; transform-origin: 50% 0; transform: rotateX(78deg);
+    background-image: linear-gradient(rgba(255,122,26,.35) 2px, transparent 2px), linear-gradient(90deg, rgba(255,255,255,.12) 2px, transparent 2px); background-size: 120px 120px; }
+  .ring { position: absolute; left: 50%; top: 45%; width: 1500px; height: 1500px; margin: -750px; border-radius: 50%;
+    background: conic-gradient(from 0deg, transparent 0 60%, rgba(255,122,26,.55) 75%, rgba(255,179,122,.25) 85%, transparent 95%);
+    -webkit-mask: radial-gradient(circle, transparent 61%, #000 62%, #000 66%, transparent 67%); filter: blur(14px); }
+  .ring.r2 { width: 1100px; height: 1100px; margin: -550px; opacity: .6; }
+  .sfloor { position: absolute; left: -10%; right: -10%; top: 68%; bottom: -10%; background: linear-gradient(#E4E6EA, #CFD3DA); }
+  /* Clean backdrops (Shuaib, 23 Nov 2026): no grid floor, no dot grid, no orange rings or streaks, no blueprint grid
+     behind the content. Just the gradient and the soft spotlight; the camera drift keeps the frame alive. */
+  .dots, .gfloorwrap, .ring, .bp-grid, .bp-svg, .sfloor { display: none !important; }
+  /* Light scenes: one seamless soft gradient, no floor band (its hard edge read as a white box once the rings were gone). */
+  .bg.light { background: radial-gradient(120% 80% at 50% 38%, #FFFFFF 0%, #F2F4F7 55%, #E3E7EC 100%); }
+  .flash { position: absolute; inset: 0; z-index: 9; pointer-events: none; opacity: 0;
+    background: radial-gradient(circle at 50% 50%, rgba(255,255,255,.95), rgba(255,200,150,.45) 40%, transparent 75%); }
+
+  #scenes { position: absolute; inset: 0; perspective: 1600px; }
+  .scene { position: absolute; inset: 0; opacity: 0; transform-style: preserve-3d; }
+  .scene.dark { color: #fff; --sub: rgba(255,255,255,.62); --card: #10294A; --cardline: rgba(255,255,255,.10); --cardfg: #fff; }
+  .scene.light { color: var(--navy); --sub: rgba(7,27,49,.55); --card: #fff; --cardline: rgba(7,27,49,.06); --cardfg: var(--navy); }
+
+  .copy { position: absolute; left: 80px; right: 80px; text-align: center; display: flex; flex-direction: column; align-items: center; z-index: 3; }
+  .copy.center { top: 0; bottom: 0; justify-content: center; }
+  .copy.top { top: 480px; }
+  .copy.bottom { bottom: 300px; }
+  .title { font: 700 88px/1.12 Montserrat; letter-spacing: -1.5px; }
+  .title.big { font-size: 104px; }
+  .title.sm { font-size: 74px; }
+  .line { display: block; }
+  .w { display: inline-block; white-space: pre; }
+  .w.hi { color: var(--orange); }
+  .pill { display: inline-block; background: linear-gradient(180deg, #FF8A33, #F26A0A); color: #fff; padding: 2px 30px 10px; border-radius: 26px; margin: 10px 0;
+    box-shadow: 0 0 0 2px rgba(255,255,255,.08) inset, 0 14px 30px rgba(4,15,28,.25); }
+  .sub { margin-top: 34px; font: 500 44px/1.35 Inter; color: var(--sub); max-width: 860px; }
+
+  /* Footage. */
+  .media { position: absolute; overflow: hidden; z-index: 1; background: #000; }
+  .media.full { inset: 0; }
+  .media.card { left: 90px; right: 90px; top: 330px; height: 1260px; border-radius: 56px; box-shadow: 0 50px 120px rgba(0,0,0,.45); }
+  /* Footage inside a device frame. */
+  .media.phone { left: 50%; top: 470px; width: 640px; height: 960px; margin-left: -320px; border-radius: 88px; border: 18px solid #121519;
+    box-shadow: 0 0 0 3px #3a3f47, 0 70px 120px rgba(4,15,28,.4); }
+  .media.phone::before { content: ""; position: absolute; left: 50%; top: 18px; width: 150px; height: 42px; margin-left: -75px; background: #000; border-radius: 30px; z-index: 6; }
+  .media.tablet { position: absolute; left: 38px; right: 38px; top: 640px; height: 648px; border-radius: 56px; border: 22px solid #15181d; box-shadow: 0 0 0 3px #3a3f47, 0 70px 120px rgba(4,15,28,.35); }
+  .media.phone .shade, .media.tablet .shade { background: linear-gradient(180deg, rgba(4,15,28,.1), rgba(4,15,28,0) 40%, rgba(4,15,28,.35)); }
+  .scene.devclip .copy { color: inherit; }
+  .media img.frame { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .media .shade { position: absolute; inset: 0; background: linear-gradient(180deg, rgba(4,15,28,.55) 0%, rgba(4,15,28,.05) 30%, rgba(4,15,28,.1) 55%, rgba(4,15,28,.82) 100%); }
+  .media.full .shade { background: linear-gradient(180deg, rgba(4,15,28,.65) 0%, rgba(4,15,28,.25) 35%, rgba(4,15,28,.35) 60%, rgba(4,15,28,.85) 100%); }
+  .tag { position: absolute; left: 34px; top: 34px; display: flex; align-items: center; gap: 12px; background: rgba(4,15,28,.55); color: #fff; font: 600 28px Inter;
+    padding: 12px 22px; border-radius: 999px; backdrop-filter: blur(10px); z-index: 2; }
+  /* Full-screen clips zoom from 1.1 and punch in, so keep the tag well inside the frame. */
+  .media.full .tag { left: 120px; top: 200px; }
+  .tag i { width: 14px; height: 14px; border-radius: 50%; background: var(--red); }
+  .media.full + .copy, .scene.onclip .copy { color: #fff; }
+
+  /* Floating cards. */
+  .cards { position: absolute; left: 90px; right: 90px; z-index: 2; display: flex; flex-direction: column; gap: 26px; align-items: center; perspective: 1600px; }
+  .cards.full { top: 0; bottom: 0; left: 0; right: 0; display: block; perspective: 1400px; }
+  .cards.below { top: 760px; }  /* leaves the caption band (1475+) clear for 3 cards */
+  .cards.above { top: 330px; }
+  .notif { width: 920px; display: flex; gap: 28px; align-items: center; padding: 38px 40px; border-radius: 40px; background: var(--card); border: 2px solid var(--cardline);
+    box-shadow: 0 1px 0 rgba(255,255,255,.08) inset, 0 30px 60px rgba(4,15,28,.22); color: var(--cardfg); }
+  .notif .ic { flex: none; width: 92px; height: 92px; border-radius: 24px; display: grid; place-items: center; font: 800 46px Montserrat; color: #fff; background: var(--navy); }
+  .notif .ic.red { background: var(--red); } .notif .ic.orange { background: var(--orange); } .notif .ic.green { background: var(--green); }
+  .notif .tx { flex: 1; min-width: 0; text-align: left; }
+  .notif .hd { display: flex; justify-content: space-between; font: 600 30px Inter; opacity: .55; margin-bottom: 6px; }
+  .notif .tt { font: 700 46px/1.2 Montserrat; }
+  .notif .bd { font: 500 36px/1.35 Inter; opacity: .7; margin-top: 4px; }
+  .check { width: 900px; display: flex; align-items: center; gap: 30px; padding: 34px 40px; border-radius: 36px; background: var(--card); border: 2px solid var(--cardline);
+    box-shadow: 0 24px 60px rgba(4,15,28,.12); font: 600 50px/1.2 Inter; color: var(--cardfg); text-align: left; }
+  .box { flex: none; width: 76px; height: 76px; border-radius: 22px; border: 4px solid currentColor; opacity: .9; position: relative; }
+  .box b { position: absolute; inset: -4px; border-radius: 22px; background: var(--orange); display: grid; place-items: center; color: #fff; font: 800 46px Montserrat; transform: scale(0); }
+
+
+  /* Product scenes, drawn in code with sample data: phone chat, lead pipeline, stat tiles, website on a phone. */
+  .copy.high { top: 230px; }
+  .cards.mid { top: 480px; }
+  /* Devices: a plain phone and tablet (no brand marks), swung in in 3D, floating, with a glare sweep. */
+  .phone { width: 640px; height: 960px; border-radius: 88px; background: #0B1F35; border: 18px solid #121519;
+    box-shadow: 0 0 0 3px #3a3f47, 0 70px 120px rgba(4,15,28,.4); overflow: hidden; position: relative; display: flex; flex-direction: column; text-align: left; }
+  .phone::before { content: ""; position: absolute; left: 50%; top: 18px; width: 150px; height: 42px; margin-left: -75px; background: #000; border-radius: 30px; z-index: 6; }
+  .glare { position: absolute; inset: 0; z-index: 7; pointer-events: none; background: linear-gradient(115deg, transparent 30%, rgba(255,255,255,.3) 45%, transparent 60%); }
+  .tablet { position: relative; padding: 22px; border-radius: 56px; background: linear-gradient(145deg, #2A2E35, #0B0D10);
+    box-shadow: inset 0 0 0 3px #3a3f47, 0 70px 120px rgba(4,15,28,.35); overflow: hidden; }
+  .tablet .tscr { border-radius: 36px; padding: 18px 10px; background: #F7F8FA; }
+  /* Device screens are always light, so the CRM reads clearly on dark scenes too. */
+  .tablet .col { background: #EEF1F5; border-color: rgba(7,27,49,.06); box-shadow: none; }
+  .tablet .col h4 { color: var(--navy); }
+  .scene.dark .tablet .lead { background: #fff; color: var(--navy); border-color: rgba(7,27,49,.08); }
+  .scene.dark .tablet .lead.hot, .tablet .lead.hot { border-color: var(--orange); }
+  /* CRM leads list on a phone. */
+  .phone.crm { background: #F7F8FA; }
+  .crm .cbar { display: flex; align-items: center; gap: 16px; padding: 86px 34px 18px; font: 700 40px Montserrat; color: var(--navy); }
+  .crm .cbar img { width: 62px; height: 62px; border-radius: 16px; }
+  .crm .tabs { display: flex; gap: 10px; padding: 0 34px 20px; }
+  .crm .tabs span { font: 600 27px Inter; padding: 10px 20px; border-radius: 20px; background: #E9ECF1; color: rgba(7,27,49,.55); }
+  .crm .tabs span.on { background: var(--navy); color: #fff; }
+  .crow { display: flex; align-items: center; gap: 18px; margin: 0 22px 14px; padding: 22px; border-radius: 28px; background: #fff; box-shadow: 0 8px 24px rgba(7,27,49,.07); color: var(--navy); }
+  .crow .ca { flex: none; width: 76px; height: 76px; border-radius: 22px; display: grid; place-items: center; font: 700 30px Montserrat; color: #fff; }
+  .crow b { display: block; font: 700 34px Inter; } .crow small { display: block; font: 500 28px Inter; color: rgba(7,27,49,.55); margin-top: 4px; }
+  .crow .st { margin-left: auto; font: 600 25px Inter; padding: 8px 14px; border-radius: 16px; white-space: nowrap; }
+  .st.new { background: #FFE7D6; color: #B8470A; } .st.sent { background: #DDF3E8; color: #13724A; } .st.replied { background: #E6EEF9; color: #0F4C8C; }
+  /* AI team cards flying past along the walls of a tunnel. */
+  .tcard { position: absolute; left: 50%; width: 600px; margin-left: -300px; padding: 40px 44px; border-radius: 44px; text-align: left;
+    background: #fff; color: var(--navy); box-shadow: 0 40px 90px rgba(4,15,28,.25); }
+  .tcard .k { font: 600 26px Inter; text-transform: uppercase; letter-spacing: 3px; color: var(--orange); }
+  .tcard .t { font: 700 50px/1.15 Montserrat; margin-top: 14px; } .tcard .b { font: 500 34px/1.35 Inter; color: rgba(7,27,49,.6); margin-top: 12px; }
+  /* Glass panel with the logo in the middle and tools circling it. */
+  .orbit { position: relative; width: 860px; height: 620px; border-radius: 56px; background: linear-gradient(180deg, #14325A, #0D2645);
+    border: 1px solid rgba(255,255,255,.12); box-shadow: 0 60px 120px rgba(4,15,28,.35), inset 0 1px 0 rgba(255,255,255,.14); overflow: hidden; }
+  .scene.light .orbit { background: linear-gradient(180deg, #FFFFFF, #EEF1F5); border-color: rgba(7,27,49,.08); }
+  .orbit .core { position: absolute; left: 50%; top: 50%; width: 190px; height: 190px; margin: -95px; border-radius: 52px; box-shadow: 0 30px 60px rgba(4,15,28,.35); }
+  .orbit .core img { width: 100%; height: 100%; border-radius: 52px; }
+  .orbit .ob { position: absolute; left: 0; top: 0; padding: 18px 26px; border-radius: 28px; background: #0B1F35; color: #fff; font: 600 30px Inter; white-space: nowrap;
+    border: 2px solid rgba(255,255,255,.18); box-shadow: 0 12px 24px rgba(4,15,28,.3); }
+  /* Glowing progress pill. */
+  .prog { position: relative; width: 880px; height: 200px; border-radius: 100px; border: 3px solid var(--cardline); background: var(--card); overflow: hidden;  }
+  .prog .fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 100px; background: linear-gradient(90deg, #B8470A, #FF7A1A, #FFB37A);  }
+  .prog .pv { position: absolute; inset: 0; display: grid; place-items: center; font: 700 88px Montserrat; color: #fff; text-shadow: 0 4px 30px rgba(0,0,0,.35); }
+  .prog-l { font: 600 40px Inter; color: var(--sub); margin-top: 34px; }
+  .streak { position: absolute; height: 6px; border-radius: 6px; background: linear-gradient(90deg, transparent, #FFB37A, transparent); }
+  .phone .bar { background: #0F2A47; padding: 70px 34px 26px; display: flex; align-items: center; gap: 20px; color: #fff; }
+  .phone .av { width: 76px; height: 76px; border-radius: 50%; background: var(--orange); display: grid; place-items: center; font: 700 34px Montserrat; color: #fff; flex: none; }
+  .phone .bar b { font: 700 34px Montserrat; display: block; } .phone .bar small { font: 500 28px Inter; opacity: .6; }
+  .phone .msgs { flex: 1; padding: 30px 26px; display: flex; flex-direction: column; gap: 18px; background: #0A1B2E; }
+  .bub { max-width: 86%; padding: 22px 28px; border-radius: 32px; font: 500 34px/1.3 Inter; color: #fff; }
+  .bub.in { background: #1B3654; align-self: flex-start; border-bottom-left-radius: 10px; }
+  .bub.out { background: #F26A0A; align-self: flex-end; border-bottom-right-radius: 10px; }
+  .bub .auto { display: block; font: 700 23px Inter; letter-spacing: 2px; opacity: .8; margin-bottom: 6px; text-transform: uppercase; }
+  .bub .tm { display: block; text-align: right; font: 500 23px Inter; opacity: .6; margin-top: 6px; }
+  .pipe { width: 960px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; }
+  .col { background: var(--card); border: 2px solid var(--cardline); border-radius: 30px; padding: 22px 12px; min-height: 760px; box-shadow: 0 24px 60px rgba(4,15,28,.12); }
+  .col h4 { font: 700 30px Inter; color: var(--cardfg); opacity: .65; margin: 4px 6px 18px; text-align: left; }
+  .lead { background: #fff; border: 2px solid rgba(7,27,49,.08); border-radius: 22px; padding: 18px 16px; margin-bottom: 14px; text-align: left; color: var(--navy); box-shadow: 0 10px 24px rgba(4,15,28,.08); }
+  .scene.dark .lead { background: #12304F; color: #fff; border-color: rgba(255,255,255,.08); }
+  .lead b { display: block; font: 700 30px/1.15 Montserrat; } .lead small { font: 500 28px Inter; opacity: .6; }
+  .lead.hot { border-color: var(--orange); }
+  .stats { width: 920px; display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
+  .tile { background: var(--card); border: 2px solid var(--cardline); border-radius: 40px; padding: 40px 36px; text-align: left; color: var(--cardfg); box-shadow: 0 24px 60px rgba(4,15,28,.12); }
+  .tile small { font: 600 28px Inter; opacity: .6; display: block; }
+  .tile b { font: 700 96px/1.1 Montserrat; display: block; margin-top: 10px; font-variant-numeric: tabular-nums; }
+  .tile.accent b { color: var(--orange); }
+  .site .url { margin: 70px 30px 0; background: #13304F; border-radius: 22px; padding: 16px 22px; font: 500 27px Inter; color: rgba(255,255,255,.75); }
+  .site .page { flex: 1; margin: 22px 22px 22px; border-radius: 40px; background: #fff; padding: 34px 30px; display: flex; flex-direction: column; gap: 22px; color: var(--navy); }
+  .site .sk { border-radius: 16px; background: #E9EDF2; }
+  .site h5 { font: 700 54px/1.1 Montserrat; } .site h5 span { color: var(--orange); }
+  .site .cta2 { align-self: flex-start; background: var(--orange); color: #fff; font: 700 30px Montserrat; padding: 20px 34px; border-radius: 20px; }
+  .site .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+
+
+  /* "Screenshot this" diagrams: a radial map and a numbered flow. Built to be saved. */
+  .radial { position: relative; width: 900px; height: 900px; }
+  .radial svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+  .radial .hub { position: absolute; left: 50%; top: 50%; width: 300px; height: 300px; transform: translate(-50%, -50%); display: grid; place-items: center; text-align: center;
+    clip-path: polygon(30% 0, 70% 0, 100% 30%, 100% 70%, 70% 100%, 30% 100%, 0 70%, 0 30%); background: #0B1F35; color: #fff; padding: 30px; }
+  .scene.dark .radial .hub { background: #fff; color: var(--navy); }
+  .radial .hub small { display: block; font: 600 26px Inter; opacity: .65; } .radial .hub b { display: block; font: 700 48px/1.05 Montserrat; margin-top: 6px; }
+  .radial .hub b span { color: var(--orange); }
+  .radial .lab { position: absolute; transform: translate(-50%, -50%); font: 700 36px/1.1 Montserrat; max-width: 300px; white-space: normal !important; color: var(--cardfg); white-space: nowrap; text-align: center; }
+  .radial .lab small { display: block; font: 500 28px Inter; opacity: .6; margin-top: 4px; white-space: normal; width: 260px; }
+  .steps { width: 900px; display: flex; flex-direction: column; gap: 0; position: relative; }
+  .steps .rail { position: absolute; left: 46px; top: 46px; bottom: 46px; width: 6px; border-radius: 3px; background: var(--orange); transform-origin: top; }
+  .step { display: flex; gap: 34px; align-items: center; padding: 46px 0; text-align: left; color: var(--cardfg); position: relative; }
+  .step .n { flex: none; width: 98px; height: 98px; border-radius: 50%; background: var(--orange); color: #fff; display: grid; place-items: center; font: 800 44px Montserrat; box-shadow: 0 0 0 10px var(--sceneBg, rgba(241,239,234,1)); }
+  .scene.dark .step .n { box-shadow: 0 0 0 10px #071B31; }
+  .step b { display: block; font: 700 48px/1.15 Montserrat; } .step small { display: block; font: 500 32px/1.35 Inter; opacity: .65; margin-top: 4px; }
+
+  /* Spoken-word captions in the lower third: 2-4 words at a time, the word being said in orange. */
+  .cap { position: absolute; left: 50px; right: 50px; top: 1475px; height: 130px; z-index: 8; display: grid; place-items: center; pointer-events: none; }
+  .capline { grid-area: 1 / 1; opacity: 0; padding: 12px 30px 16px; border-radius: 28px; background: rgba(4,15,28,.78); backdrop-filter: blur(8px);
+    font: 800 64px/1.15 Montserrat; color: #fff; text-align: center; letter-spacing: -1px; box-shadow: 0 20px 50px rgba(4,15,28,.3); }
+  .capline .cw { display: inline-block; white-space: pre; transform-origin: 50% 70%; }
+  .capline .cw + .cw { margin-left: .3em; }
+
+  /* End card. */
+  .end { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; z-index: 3; color: #fff; }
+  .end img { width: 190px; height: 190px; border-radius: 44px; box-shadow: 0 30px 70px rgba(0,0,0,.35); }
+  .end h1 { font: 700 120px Montserrat; margin-top: 46px; letter-spacing: -2px; }
+  .end h1 span { color: var(--orange); }
+  .end p { font: 500 46px Inter; color: rgba(255,255,255,.7); margin-top: 18px; }
+  .end .cta { margin-top: 90px; font: 600 44px Inter; color: rgba(255,255,255,.85); }
+  .end .url { margin-top: 26px; }
+
+  /* ================= Look packs: one per Reel, rotated by make.py (LOOKS in the script). ================= */
+  body { --bezel: #121519; }
+  .phone { border-color: var(--bezel); }
+  .tablet { background: var(--bezel); }
+  .media.phone, .media.tablet { border-color: var(--bezel); }
+  .bgl { position: absolute; inset: 0; }
+  /* Blueprint: navy-led, technical grid, left-aligned text, outlined cards. */
+  .bp-grid { position: absolute; inset: -200px; background-size: 200px 200px, 200px 200px, 40px 40px, 40px 40px;
+    background-image: linear-gradient(var(--g1) 2px, transparent 2px), linear-gradient(90deg, var(--g1) 2px, transparent 2px),
+                      linear-gradient(var(--g2) 1px, transparent 1px), linear-gradient(90deg, var(--g2) 1px, transparent 1px); }
+  .bg.dark .bp-grid { --g1: rgba(255,255,255,.10); --g2: rgba(255,255,255,.045); }
+  .bg.light .bp-grid { --g1: rgba(15,76,140,.16); --g2: rgba(15,76,140,.07); }
+  .bp-svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .look-blueprint .bg.dark { background: radial-gradient(90% 70% at 30% 30%, #0F2C4C, #071B31 60%, #04101E); }
+  .look-blueprint .bg.light { background: #EEF3F8; }
+  .look-blueprint .copy { text-align: left; align-items: flex-start; }
+  .look-blueprint .copy::before { content: ""; width: 96px; height: 8px; border-radius: 4px; background: var(--orange); margin-bottom: 28px; }
+  .look-blueprint .copy.center::before { margin-bottom: 34px; }
+  .look-blueprint .title { font-size: 84px; } .look-blueprint .title.big { font-size: 100px; }
+  .look-blueprint .pill { border-radius: 8px; background: none; color: var(--orange); box-shadow: inset 0 0 0 4px var(--orange); }
+  .look-blueprint .notif, .look-blueprint .check, .look-blueprint .tile, .look-blueprint .tcard, .look-blueprint .col {
+    background: transparent !important; border: 2px solid currentColor !important; box-shadow: none !important; backdrop-filter: none !important; color: inherit !important; }
+  .look-blueprint .scene.light .tcard { color: var(--navy) !important; } .look-blueprint .scene.dark .tcard { color: #fff !important; }
+  .look-blueprint .tcard .b { color: inherit; opacity: .7; }
+  /* Bold: orange-led, flat colour blocks, stacked uppercase type, solid cards with hard shadows. */
+  .look-bold .bg.dark { background: #071B31; } .look-bold .bg.light { background: #F2F4F6; }
+  .bd-shape { position: absolute; }
+  .look-bold .title { text-transform: uppercase; font-size: 90px; line-height: 1; letter-spacing: -2px; }
+  .look-bold .title.big { font-size: 112px; }
+  .look-bold .pill { border-radius: 6px; rotate: -2deg; box-shadow: 8px 8px 0 #071B31; }
+  .look-bold .scene.dark .pill { box-shadow: 8px 8px 0 #fff; }
+  .look-bold .notif, .look-bold .check, .look-bold .tile { border-radius: 18px; border: 3px solid currentColor; box-shadow: 10px 10px 0 var(--orange); backdrop-filter: none; }
+  .look-bold .scene.dark .notif, .look-bold .scene.dark .check, .look-bold .scene.dark .tile { background: #0E2D50; }
+  .look-bold .tcard { border-radius: 16px; border: 3px solid var(--navy); box-shadow: 12px 12px 0 var(--orange); }
+  /* Paper: white-led, warm paper with grain, editorial left text with a highlighter, paper cards. */
+  .look-paper .bg.dark { background: radial-gradient(100% 80% at 50% 30%, #12304F, #0A1D33 70%); }
+  .look-paper .bg.light { background: #F6F7F8; }
+  .pp-grain { position: absolute; inset: -100px; opacity: .22; mix-blend-mode: multiply;
+    background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='240' height='240'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 .55 0'/></filter><rect width='240' height='240' filter='url(%23n)'/></svg>"); }
+  .bg.dark .pp-grain { mix-blend-mode: screen; opacity: .1; filter: invert(1); }
+  .pp-leak { position: absolute; width: 1100px; height: 1100px; border-radius: 50%; filter: blur(140px); background: rgba(255,122,26,.30); }
+  .pp-fold { position: absolute; left: -10%; right: -10%; top: 58%; height: 2px; background: rgba(7,27,49,.06); box-shadow: 0 30px 60px rgba(7,27,49,.06); rotate: -4deg; }
+  .look-paper .copy { text-align: left; align-items: flex-start; }
+  .look-paper .title { font-size: 80px; letter-spacing: -1px; } .look-paper .title.big { font-size: 96px; }
+  .look-paper .w.hi { color: inherit; background: linear-gradient(transparent 58%, rgba(255,122,26,.55) 58%); }
+  .look-paper .pill { border-radius: 10px; }
+  .look-paper .notif, .look-paper .check, .look-paper .tile, .look-paper .tcard { background: #fff !important; color: var(--navy) !important; border: none !important;
+    border-radius: 10px !important; backdrop-filter: none !important; box-shadow: 0 2px 0 rgba(7,27,49,.05), 0 34px 50px -22px rgba(7,27,49,.45) !important; }
+  .look-paper .notif:nth-child(odd), .look-paper .check:nth-child(odd) { rotate: -1deg; }
+  .look-paper .notif:nth-child(even), .look-paper .check:nth-child(even) { rotate: .8deg; }
+
+  /* GSAP looks: plain grounds, the type does the work. */
+  .look-kinetic .bg.dark { background: #071B31; } .look-kinetic .bg.light { background: #F4F5F7; }
+  .look-kinetic .title { text-transform: uppercase; font-size: 94px; line-height: .98; letter-spacing: -2px; } .look-kinetic .title.big { font-size: 116px; }
+  .look-kinetic .pill { border-radius: 0; }
+  .look-signal .bg.dark { background: #06121F; } .look-signal .bg.light { background: #EEF1F4; }
+  .look-signal .copy { text-align: left; align-items: flex-start; }
+  .look-signal .title { font-size: 82px; letter-spacing: .5px; } .look-signal .title.big { font-size: 98px; }
+  .look-signal .pill { border-radius: 4px; background: none; color: var(--orange); box-shadow: inset 0 0 0 3px var(--orange); }
+  .look-signal .notif, .look-signal .check, .look-signal .tile, .look-signal .tcard { border-radius: 8px !important; }
+  .look-flip .bg.dark { background: #0B2440; } .look-flip .bg.light { background: #F7F7F5; }
+  .look-flip .title { font-size: 88px; letter-spacing: -1px; } .look-flip .title.big { font-size: 104px; }
+  .look-flip .pill { border-radius: 14px; }
+  .look-flip .notif, .look-flip .check, .look-flip .tile, .look-flip .tcard { border-radius: 28px !important; }
+  .look-swiss .bg.dark { background: #071B31; } .look-swiss .bg.light { background: #FFFFFF; }
+  .look-swiss .copy { text-align: left; align-items: flex-start; }
+  .look-swiss .copy::after { content: ""; width: 100%; max-width: 560px; height: 10px; background: var(--orange); margin-top: 30px; }
+  .look-swiss .title { font-size: 98px; line-height: .96; letter-spacing: -3px; } .look-swiss .title.big { font-size: 118px; }
+  .look-swiss .pill { border-radius: 0; }
+  .look-swiss .notif, .look-swiss .check, .look-swiss .tile, .look-swiss .tcard { border-radius: 0 !important; box-shadow: none !important; border: 3px solid currentColor !important; }
+  .look-scatter .bg.dark { background: #0A1A2E; } .look-scatter .bg.light { background: #FFF8F2; }
+  .look-scatter .title { font-size: 90px; } .look-scatter .title.big { font-size: 108px; }
+  .look-scatter .pill { border-radius: 999px; }
+
+  /* Transitions that need an overlay. */
+  .wipe { position: absolute; top: -20%; bottom: -20%; width: 1500px; left: 0; z-index: 9; pointer-events: none; transform: translateX(-200%);
+    background: linear-gradient(90deg, var(--orange) 0 70%, #071B31 70% 100%); skew: -14deg; }
+  .ringfx { position: absolute; left: 50%; top: 55%; width: 300px; height: 300px; margin: -150px; border-radius: 50%; z-index: 9; pointer-events: none;
+    border: 18px solid var(--orange); opacity: 0; }
+
+  /* Caption styles. */
+  .cap-shadow .capline { background: none; box-shadow: none; backdrop-filter: none; font-size: 70px;
+    text-shadow: 0 3px 0 rgba(4,15,28,.9), 0 8px 26px rgba(4,15,28,.75); }
+  .look-blueprint .scene.light .cap-shadow .capline, .cap-shadow.on-light .capline { text-shadow: 0 2px 0 #fff, 0 6px 24px rgba(255,255,255,.95); }
+  .cap-box .capline { background: #fff; color: var(--navy); border-radius: 12px; box-shadow: 8px 8px 0 var(--orange); backdrop-filter: none; }
+  .cap-pop .capline { background: #071B31; border-radius: 10px; rotate: -2deg; box-shadow: 10px 10px 0 var(--orange); backdrop-filter: none;
+    font-size: 92px; text-transform: uppercase; letter-spacing: -2px; padding: 6px 34px 12px; }
+
+  /* Title effects per scene: "slam" (words hit the screen) and "mask" (lines rise out of a slot). */
+  .title.mask .line { overflow: hidden; padding-bottom: .1em; margin-bottom: -.1em; }
+  /* Typing titles: letters appear one by one behind an orange cursor. */
+  .title { position: relative; }
+  .title .cursor { position: absolute; width: .09em; height: .92em; border-radius: .03em; background: var(--orange); visibility: hidden; }
+
+
+  /* Email window for "spot the red flag" Reels. The camera zooms to the flagged line. */
+  .mail { width: 900px; border-radius: 28px; background: #fff; color: var(--navy); box-shadow: 0 50px 110px rgba(4,15,28,.35); overflow: hidden; text-align: left; transform-origin: 50% 0; }
+  .mail .mbar { display: flex; gap: 10px; padding: 22px 28px; background: #EEF1F5; } .mail .mbar i { width: 18px; height: 18px; border-radius: 50%; background: #CBD3DD; }
+  .mail .mrow { position: relative; display: flex; gap: 16px; padding: 18px 34px; border-bottom: 2px solid #EEF1F5; font: 500 33px Inter; }
+  .mail .mrow b { flex: none; width: 110px; color: rgba(7,27,49,.5); font-weight: 600; }
+  .mail .mbody { padding: 26px 34px 34px; font: 500 36px/1.4 Inter; }
+  .mail .mline { position: relative; padding: 6px 0; }
+  .mail .flag { position: absolute; inset: -4px -14px; border: 5px solid #E5484D; border-radius: 14px; opacity: 0; }
+  .mail .badge { position: absolute; right: -10px; top: -26px; width: 52px; height: 52px; border-radius: 50%; background: #E5484D; color: #fff; display: grid; place-items: center; font: 800 28px Montserrat; opacity: 0; }
+  .mail .flag.done { border-color: #1F9D63; } .mail .badge.done { background: #1F9D63; }
+  .mail .note { position: absolute; left: 0; right: 0; top: calc(100% + 12px); margin: 0 -14px; padding: 14px 20px; border-radius: 14px; background: #E5484D; color: #fff; font: 700 32px Inter; opacity: 0; z-index: 2; }
+  /* ================= Drawn topic scenes (SVG, 900x900, in .cards.mid). ================= */
+  .topic { display: block; width: 900px; height: 900px; overflow: visible; }
+  .topic text { font: 600 32px Inter; fill: currentColor; }
+  .topic text.big { font: 700 40px Montserrat; }
+  .topic text.small { font: 500 26px Inter; opacity: .7; }
+  .topic .pi { transform-box: fill-box; transform-origin: center; }
+  .topic .ln { fill: none; stroke: currentColor; stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; }
+</style>
+</head>
+<body>
+  <div class="bg dark" id="bgd"><div class="spot"></div><div class="dots"></div><div class="gfloorwrap"><div class="gfloor"></div></div></div>
+  <div class="bg light" id="bgl"><div class="ring"></div><div class="ring r2"></div><div class="sfloor"></div></div>
+  <div id="scenes"></div><div class="flash" id="flash"></div>
+<script>
+/*
+ * window.REEL = { logo, scenes: [{ theme: "dark"|"light", dur, title, sub?, align?, size?, clip?: { frames, frame: "full"|"card", tag? },
+ *   cards?: { kind: "notif"|"check", place: "below"|"above", items: [...] }, end?: { tagline, cta, url }, words?: [{w, s, e}] }] }
+ * Title syntax: "|" breaks a line, *word* is orange, [words] sit in an orange pill.
+ */
+// Prompt Motion rule: springs and exponential easing that settle, never bounce past the target.
+const ease = "cubic-bezier(.25,1,.5,1)", pop = "cubic-bezier(.16,1,.3,1)";  // outQuart (soft entrances) and outExpo (snappy), motion-physics.md 1.1
+const anims = [], tickers = [], frameImgs = [];
+const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;");
+function anim(el, frames, start, dur, opts = {}) {
+  if (!el) return;
+  const a = el.animate(frames, { duration: dur, delay: start, fill: opts.fill || "both", easing: opts.easing || ease, iterations: opts.iterations || 1 });
+  a.pause(); anims.push(a);
+}
+const tick = (fn) => tickers.push(fn);
+const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
+const eo = (x) => 1 - Math.pow(1 - x, 4), eio = (x) => (x < .5 ? 8 * x ** 4 : 1 - Math.pow(-2 * x + 2, 4) / 2);
+const TONES = ["#FF7A1A", "#0F4C8C", "#1F9D63", "#071B31", "#0E9384"];
+// Swings a device (phone or tablet) in in 3D, then lets it float, with one glare sweep across the screen.
+function devIn(el, t0, kind = "phone") {
+  const g = document.createElement("div"); g.className = "glare"; el.appendChild(g);
+  const from = kind === "tablet" ? "translateZ(-1200px) translateY(300px) rotateX(55deg)" : `translateY(700px) rotateX(40deg) rotateY(${(typeof LOOK === "object" ? LOOK.tilt : -1) * 45}deg) rotateZ(8deg)`;
+  const tl = typeof LOOK === "object" ? LOOK.tilt : -1;
+  const to = kind === "tablet" ? `rotateX(10deg) rotateY(${tl * -4}deg)` : `rotateX(6deg) rotateY(${tl * 10}deg)`;
+  anim(el, [{ opacity: 0, transform: from }, { opacity: 1, transform: to }], t0, 1100, { easing: pop });
+  anim(g, [{ transform: "translateX(-120%)" }, { transform: "translateX(120%)" }], t0 + 900, 1300, { easing: "ease-in-out" });
+  tick((ms) => { el.style.translate = `0 ${Math.sin((ms - t0) / 900) * 12}px`; });
+}
+
+// Turns the title into lines of word spans; returns html and the count of words.
+function titleHtml(title) {
+  let n = 0;
+  const lines = title.split("|").map((line) => {
+    const out = [];
+    const parts = line.trim().split(/(\[[^\]]+\]|\*[^*]+\*)/g).filter((p) => p.trim());
+    for (const p of parts) {
+      if (p.startsWith("[")) { n++; out.push(`<span class="w pill">${esc(p.slice(1, -1))}</span>`); continue; }
+      const hi = p.startsWith("*");
+      const ws = (hi ? p.slice(1, -1) : p).trim().split(/\s+/).filter(Boolean);
+      // Punctuation right after a *highlight* or [pill] (e.g. "*points*,") joins the word before it.
+      if (!hi && ws.length && /^[.,!?;:]/.test(ws[0]) && out.length) {
+        const m = ws[0].match(/^[.,!?;:]+/)[0];
+        out[out.length - 1] = out[out.length - 1].replace(/<\/span>$/, `${esc(m)}</span>`);
+        ws[0] = ws[0].slice(m.length);
+        if (!ws[0]) ws.shift();
+      }
+      for (const w of ws) { n++; out.push(`<span class="w${hi ? " hi" : ""}">${esc(w)}</span>`); }
+    }
+    return `<span class="line">${out.join(" ")}</span>`;
+  });
+  return { html: lines.join(""), n };
+}
+
+// How far down a moving lead must go to sit under the cards already in the column it moves to.
+function dropY(lead, by) {
+  const cols = [...lead.closest(".pipe").children], from = cols.indexOf(lead.parentElement), target = cols[from + by];
+  const last = target ? [...target.querySelectorAll(".lead")].pop() : null;
+  return last ? last.offsetTop + last.offsetHeight + 14 - lead.offsetTop : 0;
+}
+const CARDS = {
+  notif(host, t0, dur, items) {
+    host.innerHTML = items.map((it) => `<div class="notif"><div class="ic ${it.tone || ""}">${esc(it.icon || "!")}</div><div class="tx">
+      <div class="hd"><span>${esc(it.app || "")}</span><span>${esc(it.time || "now")}</span></div><div class="tt">${esc(it.title)}</div>${it.body ? `<div class="bd">${esc(it.body)}</div>` : ""}</div></div>`).join("");
+    host.querySelectorAll(".notif").forEach((c, i) => anim(c, [{ opacity: 0, transform: "translateY(-60px) scale(.94)" }, { opacity: 1, transform: "none" }], t0 + (items[i].at ?? 400 + i * 700), 600, { easing: pop }));
+  },
+  check(host, t0, dur, items) {
+    host.innerHTML = items.map((it) => `<div class="check"><div class="box"><b>✓</b></div><div>${esc(it.text || it)}</div></div>`).join("");
+    const gap = Math.min(1100, (dur - 1200) / Math.max(items.length, 1));
+    host.querySelectorAll(".check").forEach((c, i) => {
+      anim(c, [{ opacity: 0, transform: "translateY(50px)" }, { opacity: 1, transform: "none" }], t0 + 200 + i * 140, 550, { easing: pop });
+      anim(c.querySelector(".box b"), [{ opacity: 0, transform: "scale(.6)" }, { opacity: 1, transform: "scale(1)" }], t0 + 900 + i * gap, 420, { easing: pop });
+    });
+  },
+  radial(host, t0, dur, items, cfg) {
+    const n = items.length, R = 330, cx = 450, cy = 450;
+    const pts = items.map((_, i) => { const a = -Math.PI / 2 + (i * 2 * Math.PI) / n; return [cx + Math.cos(a) * R, cy + Math.sin(a) * R, a]; });
+    host.innerHTML = `<div class="radial"><svg viewBox="0 0 900 900">${pts.map(([x, y, a]) => `<line x1="${cx + Math.cos(a) * 160}" y1="${cy + Math.sin(a) * 160}" x2="${x - Math.cos(a) * 50}" y2="${y - Math.sin(a) * 50}" stroke="currentColor" stroke-width="3" pathLength="1" stroke-dasharray="1" stroke-dashoffset="1"/><circle cx="${x - Math.cos(a) * 50}" cy="${y - Math.sin(a) * 50}" r="11" fill="#FF7A1A"/>`).join("")}</svg>
+      <div class="hub"><div><small>${esc(cfg.kicker || "")}</small><b>${(cfg.center || "").replace(/\*([^*]+)\*/g, "<span>$1</span>")}</b></div></div>
+      ${items.map((it, i) => `<div class="lab" style="left:${pts[i][0] + Math.cos(pts[i][2]) * 40}px;top:${pts[i][1] + Math.sin(pts[i][2]) * 30}px">${esc(it.label || it)}${it.note ? `<small>${esc(it.note)}</small>` : ""}</div>`).join("")}</div>`;
+    host.querySelector("svg").style.color = "currentColor";
+    anim(host.querySelector(".hub"), [{ opacity: 0, transform: "translate(-50%,-50%) scale(.4) rotate(-45deg)" }, { opacity: 1, transform: "translate(-50%,-50%) scale(1) rotate(0deg)" }], t0 + 100, 650, { easing: pop });
+    const gap = Math.min(520, (dur - 1600) / Math.max(n, 1));
+    host.querySelectorAll("line").forEach((l, i) => anim(l, [{ strokeDashoffset: 1 }, { strokeDashoffset: 0 }], t0 + 600 + i * gap, 380));
+    host.querySelectorAll("circle").forEach((c, i) => anim(c, [{ opacity: 0, transform: "scale(.6)" }, { opacity: 1, transform: "scale(1)" }], t0 + 900 + i * gap, 300, { easing: pop }));
+    host.querySelectorAll(".lab").forEach((l, i) => anim(l, [{ opacity: 0, transform: "translate(-50%, -50%) translateY(16px)" }, { opacity: 1, transform: "translate(-50%, -50%)" }], t0 + 950 + i * gap, 400));
+  },
+  steps(host, t0, dur, items, cfg) {
+    // "start": number of the first step, for a Reel that continues a count (e.g. fixes 4, 5, 6).
+    host.innerHTML = `<div class="steps"><div class="rail"></div>${items.map((it, i) => `<div class="step"><div class="n">${(cfg.start ?? 1) + i}</div><div><b>${esc(it.title || it)}</b>${it.note ? `<small>${esc(it.note)}</small>` : ""}</div></div>`).join("")}</div>`;
+    const gap = Math.min(1100, (dur - 1200) / Math.max(items.length, 1));
+    anim(host.querySelector(".rail"), [{ transform: "scaleY(0)" }, { transform: "scaleY(1)" }], t0 + 400, gap * Math.max(items.length - 1, 1) + 400, { easing: "linear" });
+    host.querySelectorAll(".step").forEach((st, i) => {
+      anim(st.querySelector(".n"), [{ opacity: 0, transform: "scale(.6)" }, { opacity: 1, transform: "scale(1)" }], t0 + 300 + i * gap, 420, { easing: pop });
+      anim(st.querySelector("div:last-child"), [{ opacity: 0, transform: "translateX(40px)" }, { opacity: 1, transform: "none" }], t0 + 420 + i * gap, 460);
+    });
+  },
+  chat(host, t0, dur, items, cfg) {
+    host.innerHTML = `<div class="phone"><div class="bar"><div class="av">${esc((cfg.name || "C")[0])}</div><div><b>${esc(cfg.name || "New customer")}</b><small>${esc(cfg.status || "WhatsApp")}</small></div></div>
+      <div class="msgs">${items.map((m) => `<div class="bub ${m.from === "out" ? "out" : "in"}">${m.auto ? `<span class="auto">Auto-reply</span>` : ""}${esc(m.text)}<span class="tm">${esc(m.time || "")}</span></div>`).join("")}</div></div>`;
+    devIn(host.firstChild, t0);
+    host.querySelectorAll(".bub").forEach((b, i) => anim(b, [{ opacity: 0, transform: "translateY(30px) scale(.92)" }, { opacity: 1, transform: "none" }], t0 + (items[i].at ?? 700 + i * 900), 420, { easing: pop }));
+  },
+  pipeline(host, t0, dur, items, cfg) {
+    const cols = cfg.columns || ["New", "Contacted", "Quote", "Won"];
+    host.innerHTML = `<div class="tablet"><div class="tscr"><div class="pipe">${cols.map((c, ci) => `<div class="col"><h4>${esc(c)}</h4>${items.filter((l) => (l.col ?? 0) === ci).map((l) => `<div class="lead${l.hot ? " hot" : ""}"><b>${esc(l.name)}</b><small>${esc(l.note || "")}</small></div>`).join("")}</div>`).join("")}</div></div></div>`;
+    devIn(host.firstChild, t0, "tablet");
+    host.querySelectorAll(".col").forEach((c, i) => anim(c, [{ opacity: 0, transform: "translateY(60px)" }, { opacity: 1, transform: "none" }], t0 + i * 120, 550, { easing: pop }));
+    host.querySelectorAll(".lead").forEach((l, i) => anim(l, [{ opacity: 0, transform: "scale(.8)" }, { opacity: 1, transform: "none" }], t0 + 500 + i * 160, 400, { easing: pop }));
+    // One lead slides across to the next column to show it moving.
+    const mover = cfg.move ? host.querySelectorAll(".lead")[cfg.move.index ?? 0] : null;
+    if (mover) { mover.parentElement.style.position = "relative"; mover.parentElement.style.zIndex = "5"; }
+    if (mover) anim(mover, [{ scale: 1, rotate: "0deg", boxShadow: "0 10px 24px rgba(4,15,28,.08)" }, { scale: 1.1, rotate: "-5deg", boxShadow: "0 40px 60px rgba(4,15,28,.3)", offset: .5 }, { scale: 1, rotate: "0deg", boxShadow: "0 10px 24px rgba(4,15,28,.08)" }], t0 + (cfg.move.at ?? 1800), 700, { easing: "ease-in-out" });
+    if (mover) anim(mover, [{ translate: "0 0" }, { translate: `${(cfg.move.by ?? 1) * 243.5}px ${dropY(mover, cfg.move.by ?? 1)}px` }], t0 + (cfg.move.at ?? 1800), 700, { easing: "cubic-bezier(.6,0,.2,1)", fill: "forwards" });
+  },
+  stats(host, t0, dur, items, cfg = {}) {
+    host.innerHTML = `<div class="stats">${items.map((it, i) => `<div class="tile${i === 0 ? " accent" : ""}"><small>${esc(it.label)}</small><b>${esc(it.value)}</b></div>`).join("")}</div>`;
+    host.querySelectorAll(".tile").forEach((tl, i) => {
+      anim(tl, [{ opacity: 0, transform: "translateY(50px) scale(.95)" }, { opacity: 1, transform: "none" }], t0 + 300 + i * 160, 550, { easing: pop });
+      const m = String(items[i].value).match(/^(\D*)([\d,]+)(.*)$/), b = tl.querySelector("b");
+      // Prices never count up (a frame would show a fake price); set "count": false on the card. Count only honest tallies.
+      if (m && cfg.count !== false) { const target = +m[2].replace(/,/g, ""), s0 = t0 + 400 + i * 160; tick((ms) => { const p = Math.max(0, Math.min(1, (ms - s0) / 1300)); const v = Math.round(target * (1 - Math.pow(1 - p, 3))); b.textContent = `${m[1]}${v.toLocaleString("en-US")}${m[3]}`; }); }
+    });
+  },
+  leads(host, t0, dur, items, cfg) {
+    host.innerHTML = `<div class="phone crm"><div class="cbar"><img src="${window.REEL.logo}">${esc(cfg.title || "Leads")}</div>
+      <div class="tabs">${(cfg.tabs || ["New", "Emailed", "Replied"]).map((x, i) => `<span class="${i ? "" : "on"}">${esc(x)}</span>`).join("")}</div>
+      ${items.map((it, i) => `<div class="crow"><div class="ca" style="background:${TONES[i % TONES.length]}">${esc((it.name || "?")[0])}</div><div><b>${esc(it.name)}</b><small>${esc(it.note || "")}</small></div>${it.status ? `<span class="st ${it.tone || "new"}">${esc(it.status)}</span>` : ""}</div>`).join("")}</div>`;
+    devIn(host.firstChild, t0);
+    const gap = Math.min(380, (dur - 1600) / Math.max(items.length, 1));
+    host.querySelectorAll(".crow").forEach((r, i) => anim(r, [{ opacity: 0, transform: "translateX(300px)" }, { opacity: 1, transform: "none" }], t0 + 1000 + i * gap, 500, { easing: pop }));
+  },
+  tunnel(host, t0, dur, items) {
+    host.classList.add("full"); host.style.top = "0px"; host.style.bottom = "0px"; host.style.perspectiveOrigin = "50% 52%";
+    host.innerHTML = items.map((it) => `<div class="tcard"><div class="k">${esc(it.kicker || "")}</div><div class="t">${esc(it.title || it)}</div>${it.body ? `<div class="b">${esc(it.body)}</div>` : ""}</div>`).join("");
+    const travel = Math.min(1800, Math.max(1100, dur * .5)), stag = Math.max(300, (dur - travel - 300) / Math.max(items.length, 1));
+    host.querySelectorAll(".tcard").forEach((c, i) => {
+      const side = i % 2 ? 1 : -1, a = t0 + 200 + i * stag; c.style.top = (i % 4 < 2 ? 600 : 1080) + "px";
+      tick((ms) => { const p = (ms - a) / travel; c.style.opacity = p <= 0 || p >= 1 ? 0 : Math.min(1, p * 4) * Math.min(1, (1 - p) * 3.5);
+        c.style.transform = `translateX(${side * 200}px) translateZ(${-1900 + clamp(p) * 2100}px) rotateY(${-side * 50}deg)`; });
+    });
+  },
+  orbit(host, t0, dur, items) {
+    host.innerHTML = `<div class="orbit"><div class="core"><img src="${window.REEL.logo}"></div>${items.map((it) => `<div class="ob">${esc(it.label || it)}</div>`).join("")}</div>`;
+    const o = host.firstChild, n = items.length;
+    anim(o, [{ opacity: 0, transform: "translateY(500px) rotateX(55deg)" }, { opacity: 1, transform: "rotateX(6deg)" }], t0, 1000, { easing: pop });
+    anim(o.querySelector(".core"), [{ opacity: 0, transform: "scale(.6)" }, { opacity: 1, transform: "scale(1)" }], t0 + 400, 600, { easing: pop });
+    const g = document.createElement("div"); g.className = "glare"; o.appendChild(g);
+    anim(g, [{ transform: "translateX(-120%)" }, { transform: "translateX(120%)" }], t0 + 900, 1300, { easing: "ease-in-out" });
+    const obs = [...o.querySelectorAll(".ob")].map((b) => [b, b.offsetWidth, b.offsetHeight]);
+    tick((ms) => {
+      o.style.translate = `0 ${Math.sin((ms - t0) / 900) * 10}px`;
+      obs.forEach(([b, w, h], i) => { const p = eo(clamp((ms - t0 - 600 - i * 90) / 600)), a = (ms - t0) / 1600 + (i * 2 * Math.PI) / n, r = 240 * p;
+        b.style.transform = `translate(${430 + Math.cos(a) * r * 1.35 - w / 2}px, ${310 + Math.sin(a) * r * .85 - h / 2}px)`; b.style.opacity = p; });
+    });
+  },
+  progress(host, t0, dur, items, cfg) {
+    const v = cfg.value ?? 100;
+    host.innerHTML = `<div class="prog"><div class="fill"></div><div class="pv">0%</div></div>${cfg.label ? `<div class="prog-l">${esc(cfg.label)}</div>` : ""}`;
+    const fill = host.querySelector(".fill"), pv = host.querySelector(".pv");
+    anim(host.firstChild, [{ opacity: 0, transform: "scale(.8)" }, { opacity: 1, transform: "scale(1)" }], t0, 600, { easing: pop });
+    const sts = [...Array(6)].map(() => { const e = document.createElement("div"); e.className = "streak"; host.appendChild(e); return e; });
+    tick((ms) => {
+      const p = eio(clamp((ms - t0 - 400) / Math.max(800, dur * .6)));
+      fill.style.width = 8 + p * (v - 8) + "%"; pv.textContent = Math.round(p * v) + "%";
+      sts.forEach((s, i) => { const q = ((ms / 600) + i * .37) % 1; s.style.width = 160 + i * 30 + "px"; s.style.left = -400 + q * 1700 + "px"; s.style.top = 240 + i * 22 + "px"; s.style.opacity = p > .05 ? .8 * (1 - Math.abs(q - .5) * 2) : 0; });
+    });
+  },
+  site(host, t0, dur, items, cfg) {
+    host.innerHTML = `<div class="phone site"><div class="url">${esc(cfg.url || "yourbusiness.ae")}</div><div class="page">
+      <div class="sk" style="height:34px;width:40%"></div><h5>${(cfg.headline || "Your business, *online*").replace(/\*([^*]+)\*/g, "<span>$1</span>")}</h5>
+      <div class="sk" style="height:22px;width:90%"></div><div class="sk" style="height:22px;width:70%"></div><div class="cta2">${esc(cfg.button || "Get a quote")}</div>
+      <div class="grid2"><div class="sk" style="height:200px"></div><div class="sk" style="height:200px"></div><div class="sk" style="height:200px"></div><div class="sk" style="height:200px"></div></div></div></div>`;
+    devIn(host.firstChild, t0);
+    host.querySelectorAll(".page > *").forEach((e, i) => anim(e, [{ opacity: 0, transform: "translateY(24px)" }, { opacity: 1, transform: "none" }], t0 + 600 + i * 170, 420));
+  },
+};
+
+/* ================= Look packs ================= */
+// Each Reel gets one look (make.py rotates them). A look sets the backdrop, the transition between scenes, the caption style,
+// how title words move, card and device styling (CSS: .look-<key>). Logo, colours and fonts stay the same in every look.
+const LOOKS = {
+  studio:    { trans: "whip",   caption: "pill",   motion: "smooth", tilt: -1, bezel: "#121519" },
+  blueprint: { trans: "wipe",   caption: "shadow", motion: "snappy", tilt: 1,  bezel: "#1D3A5F" },
+  bold:      { trans: "circle", caption: "pop",    motion: "drop",   tilt: -1, bezel: "#FF7A1A" },
+  paper:     { trans: "push",   caption: "box",    motion: "smooth", tilt: 1,  bezel: "#E6E0D4" },
+  // GSAP looks (Dec 2026): plain grounds (no decorative layers), the look lives in how the type moves (textfx "gs-*").
+  kinetic:   { trans: "slide",  caption: "pop",    motion: "smooth", tilt: -1, bezel: "#121519", textfx: "gs-chars",   plain: true },
+  signal:    { trans: "blur",   caption: "shadow", motion: "smooth", tilt: 1,  bezel: "#0E2D50", textfx: "gs-scramble", plain: true },
+  flip:      { trans: "zoom",   caption: "box",    motion: "smooth", tilt: -1, bezel: "#1D3A5F", textfx: "gs-flip",    plain: true },
+  swiss:     { trans: "slide",  caption: "pill",   motion: "smooth", tilt: 1,  bezel: "#071B31", textfx: "gs-skew",    plain: true },
+  scatter:   { trans: "blur",   caption: "pop",    motion: "smooth", tilt: -1, bezel: "#FF7A1A", textfx: "gs-scatter", plain: true },
+};
+const LOOK_KEY = LOOKS[window.REEL?.look] ? window.REEL.look : "studio";
+const LOOK = LOOKS[LOOK_KEY];
+document.body.classList.add(`look-${LOOK_KEY}`);
+document.body.style.setProperty("--bezel", LOOK.bezel);
+
+// Builds the backdrop layers for the look and returns a ticker that keeps them moving. cuts = scene change times.
+function buildBackdrop(cuts) {
+  const bgd = document.getElementById("bgd"), bgl = document.getElementById("bgl");
+  if (LOOK_KEY === "studio") {
+    const q = (s) => document.querySelector(s), dots = q(".dots"), gf = q(".gfloor"), spot = q(".spot"), rings = document.querySelectorAll(".ring");
+    return (ms) => {
+      dots.style.backgroundPosition = `${(ms / 60) % 44}px ${(ms / 90) % 44}px`; gf.style.backgroundPosition = `0px ${(ms / 8) % 120}px`;
+      spot.style.opacity = .75 + .25 * Math.sin(ms / 900); spot.style.transform = `translateX(${Math.sin(ms / 1800) * 120}px)`;
+      rings[0].style.transform = `rotate(${ms / 40}deg)`; rings[1].style.transform = `rotate(${-ms / 30 + 120}deg)`;
+    };
+  }
+  if (LOOK_KEY === "blueprint") {
+    const svg = (c) => `<svg class="bp-svg" viewBox="0 0 1080 1920"><g fill="none" stroke="${c}" stroke-width="2" opacity=".55">
+      <path d="M120 300 H 540 M120 290 v20 M540 290 v20"/><path d="M880 1300 V 1700 M870 1300 h20 M870 1700 h20"/>
+      <circle cx="900" cy="420" r="120" stroke-dasharray="8 10"/><circle cx="200" cy="1550" r="70"/><path d="M200 1480 v140 M130 1550 h140"/></g>
+      <g fill="${c}" opacity=".55" font-family="Inter" font-size="26"><text x="300" y="282">4.20 m</text><text x="900" y="1500" transform="rotate(90 900 1500)">6.00 m</text></g></svg>`;
+    bgd.innerHTML = `<div class="bp-grid"></div>${svg("#FF7A1A")}`; bgl.innerHTML = `<div class="bp-grid"></div>${svg("#FF7A1A")}`;
+    const grids = document.querySelectorAll(".bp-grid"), svgs = document.querySelectorAll(".bp-svg");
+    return (ms) => {
+      grids.forEach((g) => (g.style.transform = `translate(${(ms / 45) % 200}px, ${(ms / 70) % 200}px)`));
+      svgs.forEach((s) => (s.style.transform = `translateY(${Math.sin(ms / 2200) * 30}px)`));
+    };
+  }
+  // bold: flat navy / light grounds, no decorative shapes (taste-and-slop D6, D13). The look lives in the type,
+  // the hard offset shadows and the circle cut.
+  if (LOOK_KEY === "bold" || LOOK.plain) { bgd.innerHTML = ""; bgl.innerHTML = ""; return () => {}; }
+  // paper
+  bgd.innerHTML = `<div class="pp-leak"></div><div class="pp-grain"></div>`;
+  bgl.innerHTML = `<div class="pp-leak" style="background:rgba(15,76,140,.10)"></div><div class="pp-fold"></div><div class="pp-grain"></div>`;
+  const leaks = document.querySelectorAll(".pp-leak"), grains = document.querySelectorAll(".pp-grain");
+  return (ms) => {
+    leaks.forEach((l, i) => (l.style.transform = `translate(${300 + Math.sin(ms / 2600 + i) * 380}px, ${200 + Math.cos(ms / 3100 + i) * 520}px)`));
+    // Film grain jumps a little every frame.
+    const f = Math.floor(ms / 33); grains.forEach((g) => (g.style.transform = `translate(${(f * 37) % 90}px, ${(f * 53) % 90}px)`));
+  };
+}
+
+// Scene in/out for the look's transition. Returns true when the out transition is handled here (at the cut).
+function sceneIn(el, t, first) {
+  if (first) { anim(el, [{ opacity: 1, transform: "scale(1.06)" }, { opacity: 1, transform: "scale(1)" }], t, 700, { easing: "cubic-bezier(.2,.9,.2,1)" }); return; }  // hook: fully visible from frame one, only a slight settle
+  if (LOOK.trans === "wipe") anim(el, [{ opacity: 0 }, { opacity: 1 }], t, 1, { fill: "both" });
+  else if (LOOK.trans === "circle") anim(el, [{ opacity: 1, clipPath: "circle(0% at 50% 55%)" }, { opacity: 1, clipPath: "circle(120% at 50% 55%)" }], t, 650, { easing: "cubic-bezier(.7,0,.2,1)" });
+  else if (LOOK.trans === "push") anim(el, [{ opacity: 1, transform: "translateY(1920px)" }, { opacity: 1, transform: "translateY(0)" }], t, 600, { easing: "cubic-bezier(.7,0,.2,1)" });
+  else if (LOOK.trans === "whip") { anim(el, [{ opacity: 0 }, { opacity: 1 }], t, 1, { fill: "both" }); anim(el, [{ transform: "translateX(216px)" }, { transform: "translateX(0)" }], t, 220, { easing: "cubic-bezier(.16,1,.3,1)" }); }
+  else if (LOOK.trans === "slide") anim(el, [{ opacity: 1, transform: "translateX(1080px)" }, { opacity: 1, transform: "translateX(0)" }], t, 560, { easing: "cubic-bezier(.7,0,.2,1)" });
+  else if (LOOK.trans === "blur") anim(el, [{ opacity: 0, filter: "blur(28px)", transform: "scale(1.04)" }, { opacity: 1, filter: "blur(0px)", transform: "scale(1)" }], t, 520, { easing: "cubic-bezier(.25,1,.5,1)" });
+  else anim(el, [{ opacity: 0, transform: "scale(1.12)" }, { opacity: 1, transform: "scale(1)" }], t, 450);
+}
+function sceneOut(el, cut) {
+  if (LOOK.trans === "wipe") anim(el, [{ opacity: 1 }, { opacity: 0 }], cut, 1, { fill: "forwards" });
+  else if (LOOK.trans === "circle") anim(el, [{ opacity: 1 }, { opacity: 0 }], cut + 650, 1, { fill: "forwards" });
+  else if (LOOK.trans === "push") anim(el, [{ opacity: 1, transform: "translateY(0)", filter: "brightness(1)" }, { opacity: 0, transform: "translateY(-520px)", filter: "brightness(.6)" }], cut, 600, { fill: "forwards", easing: "cubic-bezier(.7,0,.2,1)" });
+  else if (LOOK.trans === "whip") { anim(el, [{ transform: "translateX(0)" }, { transform: "translateX(-216px)" }], cut - 200, 200, { fill: "forwards", easing: "cubic-bezier(.7,0,.84,0)" }); anim(el, [{ opacity: 1 }, { opacity: 0 }], cut, 1, { fill: "forwards" }); }
+  else if (LOOK.trans === "slide") anim(el, [{ opacity: 1, transform: "translateX(0)", filter: "brightness(1)" }, { opacity: 0, transform: "translateX(-760px)", filter: "brightness(.6)" }], cut, 560, { fill: "forwards", easing: "cubic-bezier(.7,0,.2,1)" });
+  else if (LOOK.trans === "blur") anim(el, [{ opacity: 1, filter: "blur(0px)" }, { opacity: 0, filter: "blur(28px)" }], cut - 260, 420, { fill: "forwards", easing: "cubic-bezier(.6,0,.8,.4)" });
+  else anim(el, [{ opacity: 1, transform: "scale(1)" }, { opacity: 0, transform: "scale(1.18)" }], cut - 380, 380, { fill: "forwards", easing: "cubic-bezier(.6,0,.8,.4)" });
+}
+// Overlays that ride on the cut (wipe band, ring) and the flash for the studio look.
+function cutFx(cuts) {
+  const flash = document.getElementById("flash");
+  if (LOOK.trans === "wipe") cuts.forEach((c) => { const w = document.createElement("div"); w.className = "wipe"; document.body.appendChild(w);
+    anim(w, [{ transform: "translateX(-1700px)" }, { transform: "translateX(1400px)" }], c - 300, 620, { easing: "cubic-bezier(.6,0,.3,1)", fill: "both" }); });
+  if (LOOK.trans === "circle") cuts.forEach((c) => { const r = document.createElement("div"); r.className = "ringfx"; document.body.appendChild(r);
+    anim(r, [{ opacity: 1, transform: "scale(0)" }, { opacity: 0, transform: "scale(9)" }], c, 700, { easing: "cubic-bezier(.2,.8,.2,1)", fill: "forwards" }); });
+  return () => { flash.style.opacity = 0; };  // no flash: Prompt Motion bans glows and flares
+}
+// GSAP word entrances (vendor/gsap.min.js + SplitText + ScrambleText, free for commercial use). Every tween sits on one
+// paused master timeline (GTL) at its start time, and setTime() seeks it, so frames stay exact and repeatable.
+// Eases settle without overshoot (motion-physics.md): expo.out / power4.out only.
+const rnd = (i, k) => { const x = Math.sin(i * 12.9898 + k * 78.233) * 43758.5453; return x - Math.floor(x); };  // seeded, so re-renders match
+function gsWord(w, fx, startMs, j) {
+  const gs = window.gsap, at = startMs / 1000;
+  if (fx === "gs-scramble") {
+    const txt = w.textContent; w.style.display = "inline-block"; w.style.minWidth = `${w.getBoundingClientRect().width}px`;
+    GTL.fromTo(w, { opacity: 0 }, { opacity: 1, duration: .08 }, at);
+    GTL.to(w, { duration: Math.min(.7, .18 + txt.length * .05), ease: "none", scrambleText: { text: txt, chars: "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", speed: .6, revealDelay: .1 } }, at);
+    return;
+  }
+  const split = new SplitText(w, { type: "chars" }), chars = split.chars;
+  w.style.display = "inline-block"; w.style.perspective = "600px";
+  if (fx === "gs-chars") GTL.from(chars, { yPercent: 110, opacity: 0, duration: .55, ease: "expo.out", stagger: .022 }, at);
+  else if (fx === "gs-flip") GTL.from(chars, { rotationX: -95, transformOrigin: "50% 50% -30px", opacity: 0, duration: .6, ease: "power4.out", stagger: .03 }, at);
+  else if (fx === "gs-skew") GTL.from(chars, { x: -70, skewX: 28, opacity: 0, duration: .5, ease: "expo.out", stagger: .018 }, at);
+  else if (fx === "gs-scatter") GTL.from(chars, { x: (i) => (rnd(i, j) - .5) * 420, y: (i) => (rnd(i, j + 7) - .5) * 300, rotation: (i) => (rnd(i, j + 3) - .5) * 70,
+    opacity: 0, filter: "blur(10px)", duration: .7, ease: "expo.out", stagger: .015 }, at);
+  else GTL.from(chars, { opacity: 0, y: 30, duration: .5, ease: "power4.out", stagger: .02 }, at);
+}
+// How title words arrive: the look's motion, or a scene's own "textfx".
+function wordFrames(fx, isPill) {
+  if (fx === "slam") return [[{ opacity: 0, transform: "scale(2.4)" }, { opacity: 1, transform: "scale(1)" }], 240, "cubic-bezier(.5,0,.9,.45)"];
+  // "rise" (motion-design style rules): each word fades up from blurred to sharp with a small rise. No hard reveal
+  // edge, no bounce, no scale pop. Default for Reels with the flowing voiceover.
+  if (fx === "rise") return [[{ opacity: 0, filter: "blur(14px)", transform: "translateY(26px)" }, { opacity: 1, filter: "blur(0px)", transform: "none" }], 560, "cubic-bezier(.25,1,.5,1)"];
+  if (fx === "mask") return [[{ opacity: 1, transform: "translateY(115%)" }, { opacity: 1, transform: "translateY(0)" }], 520, "cubic-bezier(.2,.8,.2,1)"];
+  if (isPill) return [[{ opacity: 0, transform: "scale(.6)" }, { opacity: 1, transform: "scale(1)" }], 520, pop];
+  if (LOOK.motion === "snappy") return [[{ opacity: 0, transform: "translateX(-60px)", clipPath: "inset(0 100% 0 0)" }, { opacity: 1, transform: "none", clipPath: "inset(0 0% 0 0)" }], 260, "cubic-bezier(.16,1,.3,1)"];
+  if (LOOK.motion === "drop") return [[{ opacity: 0, transform: "translateY(-110px) scale(1.25)" }, { opacity: 1, transform: "none" }], 440, "cubic-bezier(.16,1,.3,1)"];
+  return [[{ opacity: 0, transform: "translateY(60px)" }, { opacity: 1, transform: "none" }], 460, ease];
+}
+
+/* ================= Drawn topic scenes ================= */
+const NS = (tag, attrs = {}, inner = "") => `<${tag} ${Object.entries(attrs).map(([k, v]) => `${k}="${v}"`).join(" ")}>${inner}</${tag}>`;
+const RED = "#E5484D", GREEN = "#1F9D63", ORANGE = "#FF7A1A";
+let UID = 0;
+// Each scene's SVG gets its own ids, so two scenes of the same kind in one Reel don't share gradients or clips.
+function topicHost(host, inner) { const u = ++UID; inner = inner.replace(/id="([a-z0-9]+)"/g, `id="$1-${u}"`).replace(/url\(#([a-z0-9]+)\)/g, `url(#$1-${u})`);
+  host.innerHTML = `<svg class="topic" viewBox="0 0 900 900">${inner}</svg>`; return host.firstChild; }
+const drawIn = (els, t, gap = 70, dur = 520) => els.forEach((e, i) => anim(e, [{ strokeDashoffset: 1 }, { strokeDashoffset: 0 }], t + i * gap, dur, { easing: "cubic-bezier(.65,0,.35,1)" }));
+const popIn = (e, t, dur = 460) => anim(e, [{ opacity: 0, transform: "scale(.6)" }, { opacity: 1, transform: "scale(1)" }], t, dur, { easing: pop });
+const fadeIn = (e, t, dur = 400) => anim(e, [{ opacity: 0 }, { opacity: 1 }], t, dur, { fill: "both" });
+const fadeOut = (e, t, dur = 400) => anim(e, [{ opacity: 1 }, { opacity: 0 }], t, dur, { fill: "forwards" });
+const D = { pathLength: 1, "stroke-dasharray": 1, "stroke-dashoffset": 1 };
+const hatch = (id, c) => NS("pattern", { id, width: 18, height: 18, patternUnits: "userSpaceOnUse", patternTransform: "rotate(45)" }, NS("rect", { width: 7, height: 18, fill: c, opacity: .55 }));
+// Positioned groups hold an inner "pi" group, so the pop-in scale doesn't replace the SVG position.
+const at = (x, y, cls, inner) => `<g transform="translate(${x} ${y})"><g class="pi ${cls}">${inner}</g></g>`;
+const wifiIcon = (x, y, c, cls = "") => at(x, y, cls,
+  NS("circle", { r: 26, fill: c }) + NS("path", { d: "M-12 2 a17 17 0 0 1 24 0 M-6 9 a8 8 0 0 1 12 0", fill: "none", stroke: "#fff", "stroke-width": 4, "stroke-linecap": "round" }) + NS("circle", { cy: 15, r: 3, fill: "#fff" }));
+
+Object.assign(CARDS, {
+  // 3D wall of cards (Prompt Motion's 3D template, made for ZenStax): cards on a gently curved wall in soft daylight,
+  // an orange light runs along it and each card tilts as it passes; the film camera dollies back, then cranes up.
+  // items: card labels (industries, lead names...). Physical materials, ACES tone mapping, soft shadows, everything from time.
+  wall3d(host, t0, dur, items, cfg) {
+    const THREE = window.T3, Room = window.T3Room;
+    if (!THREE) return;
+    host.classList.add("full"); host.style.top = "0px"; host.style.bottom = "0px";
+    const canvas = document.createElement("canvas"); canvas.width = 1080; canvas.height = 1920; canvas.style.cssText = "position:absolute;inset:0;width:1080px;height:1920px";
+    host.appendChild(canvas);
+    const light = (cfg.theme ?? host.closest(".scene").classList.contains("light")) === true || host.closest(".scene").classList.contains("light");
+    const bgc = light ? 0xF2EFE9 : 0x0B1F35;
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true, alpha: false });
+    renderer.setPixelRatio(1); renderer.setSize(1080, 1920, false);
+    renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = light ? 1.05 : 1.2;
+    renderer.outputColorSpace = THREE.SRGBColorSpace; renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    const scene = new THREE.Scene(); scene.background = new THREE.Color(bgc); scene.fog = new THREE.Fog(bgc, 24, 70);
+    const pm = new THREE.PMREMGenerator(renderer); scene.environment = pm.fromScene(new Room(), 0.04).texture;
+    const cam = new THREE.PerspectiveCamera(38, 1080 / 1920, 0.5, 60);
+    // lights: key with soft shadows, fill, rim; plus the orange light that travels along the wall
+    const key = new THREE.DirectionalLight(0xffffff, light ? 2.4 : 1.6); key.position.set(-6, 12, 6); key.castShadow = true;
+    key.shadow.mapSize.set(1024, 1024); key.shadow.bias = -0.0004; key.shadow.normalBias = 0.02; key.shadow.radius = 6;
+    Object.assign(key.shadow.camera, { left: -16, right: 16, top: 12, bottom: -4, near: 1, far: 40 }); scene.add(key);
+    const fill = new THREE.DirectionalLight(0xdfe8ff, .5); fill.position.set(8, 4, 4); scene.add(fill);
+    const rim = new THREE.DirectionalLight(0xffffff, .8); rim.position.set(0, 6, -20); scene.add(rim);
+    const wave = new THREE.SpotLight(0xFF7A1A, 140, 24, .3, .55, 1.3); scene.add(wave); scene.add(wave.target);
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(120, 120), new THREE.MeshPhysicalMaterial({ color: light ? 0xE8E3DA : 0x0E2846, roughness: .85 }));
+    floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; scene.add(floor);
+    // card faces drawn in code (no downloaded textures)
+    const labels = items.length ? items : ["Clinic", "Salon", "Café", "Warehouse", "Real estate", "Restaurant", "Gym", "School"];
+    const tex = labels.map((lab, i) => {
+      const c = document.createElement("canvas"); c.width = 512; c.height = 320; const g = c.getContext("2d");
+      g.fillStyle = "#ffffff"; g.fillRect(0, 0, 512, 320); g.fillStyle = "#071B31"; g.fillRect(0, 0, 512, 64);
+      g.fillStyle = "#FF7A1A"; g.fillRect(24, 22, 20, 20); g.fillStyle = "#ffffff"; g.font = "700 26px Montserrat"; g.fillText("ZenStax CRM", 56, 41);
+      g.fillStyle = "#071B31"; g.font = "700 40px Montserrat"; g.fillText(String(lab).slice(0, 18), 28, 124);
+      g.fillStyle = "#E3E7ED"; [160, 196, 232].forEach((y, k) => g.fillRect(28, y, 440 - k * 90, 18));
+      g.fillStyle = i % 3 === 0 ? "#FF7A1A" : i % 3 === 1 ? "#1F9D63" : "#0F4C8C"; g.beginPath(); g.roundRect(28, 266, 150, 34, 17); g.fill();
+      const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t;
+    });
+    const R = 14, cols = 13, rows = 3, span = 1.9, cards = [];
+    const edge = new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: .5, clearcoat: .4 });
+    for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+      const th = (c - (cols - 1) / 2) * (span / cols) * 1.0, y = 1.0 + r * 1.75;
+      const face = new THREE.MeshPhysicalMaterial({ map: tex[(r * 5 + c) % tex.length], roughness: .42, clearcoat: .7, clearcoatRoughness: .25 });
+      const m = new THREE.Mesh(new THREE.BoxGeometry(2.4, 1.5, .07), [edge, edge, edge, edge, face, edge]);
+      m.castShadow = true; m.receiveShadow = true;
+      const g = new THREE.Group(); g.position.set(R * Math.sin(th), y, -R * Math.cos(th) + 2); g.rotation.y = -th; g.add(m); scene.add(g);
+      cards.push({ m, th });
+    }
+    const sm = (x) => x * x * (3 - 2 * x), io = (x) => (x < .5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
+    tick((ms) => {
+      if (ms < t0 - 40 || ms > t0 + dur + 40) return;
+      const u = clamp((ms - t0) / dur), a = io(clamp(u / .5)), b = io(clamp((u - .5) / .5));
+      // shot 1: dolly back from a close-up of the middle card; shot 2: crane up and over the wall
+      // the wall sits in the middle band of the frame, leaving the top clear for the title
+      cam.position.set(Math.sin(u * 1.2) * .6, 2.2 + a * .6 + b * 5.5, -7 + a * 15 + b * 4);
+      cam.lookAt(0, 3.6 + a * 1.4 - b * .6, -12);
+      // the orange light sweeps the wall; cards near it tilt back and lean out, then settle (spring-like)
+      const wt = -1.1 + clamp((ms - t0 - 300) / (dur * .8)) * 2.2;
+      wave.position.set(R * .55 * Math.sin(wt), 6, -R * .55 * Math.cos(wt) + 2); wave.target.position.set(R * Math.sin(wt), 2.5, -R * Math.cos(wt) + 2);
+      cards.forEach(({ m, th }) => { const d = (th - wt) / .22, k = Math.exp(-d * d); m.rotation.x = -.18 * k; m.position.z = .35 * k; });
+      renderer.render(scene, cam);
+    });
+  },
+  // Email window. cfg: from, to, subject, lines[]; flags: [{at: "from"|"subject"|<line index>, note}]; show: which flag this scene
+  // reveals (earlier ones show as already found, in green). The window zooms to the flagged line.
+  email(host, t0, dur, items, cfg) {
+    const flags = cfg.flags || [], show = cfg.show ?? -1, key = (f) => (typeof f.at === "number" ? `l${f.at}` : f.at);
+    const mark = (k) => { const i = flags.findIndex((f) => key(f) === k); if (i < 0 || i > show) return "";
+      return `<div class="flag${i < show ? " done" : ""}" data-i="${i}"></div><div class="badge${i < show ? " done" : ""}" data-i="${i}">${i < show ? "✓" : i + 1}</div>${i === show && flags[i].note ? `<div class="note">${esc(flags[i].note)}</div>` : ""}`; };
+    host.innerHTML = `<div class="mail"><div class="mbar"><i></i><i></i><i></i></div>
+      <div class="mrow" data-k="from"><b>From</b><span>${esc(cfg.from || "")}</span>${mark("from")}</div>
+      <div class="mrow"><b>To</b><span>${esc(cfg.to || "accounts@yourbusiness.ae")}</span></div>
+      <div class="mrow" data-k="subject"><b>Subject</b><span>${esc(cfg.subject || "")}</span>${mark("subject")}</div>
+      <div class="mbody">${(cfg.lines || []).map((l, i) => `<div class="mline" data-k="l${i}">${esc(l)}${mark(`l${i}`)}</div>`).join("")}</div></div>`;
+    host.style.top = "560px";
+    const m = host.firstChild;
+    anim(m, [{ opacity: 0, transform: "translateY(160px) rotateX(18deg)" }, { opacity: 1, transform: "none" }], t0, 700, { easing: pop });
+    m.querySelectorAll(".flag.done, .badge.done").forEach((e) => anim(e, [{ opacity: 1 }, { opacity: 1 }], t0, 1));
+    const f = flags[show];
+    if (f) {
+      const row = m.querySelector(`[data-k="${key(f)}"]`), hit = t0 + (cfg.hit ?? 900);
+      // Camera move: zoom in so the flagged row sits in the middle of the frame, then hold.
+      // Zoom around the flagged row itself, so the window grows outwards and never climbs into the title above it.
+      const z = cfg.zoom ?? 1.15, cy = row.offsetTop + row.offsetHeight / 2;
+      m.style.transformOrigin = `50% ${cy}px`;
+      anim(m, [{ scale: 1 }, { scale: z }], hit - 300, 700, { easing: "cubic-bezier(.7,0,.2,1)", fill: "forwards" });
+      anim(row.querySelector(".flag:not(.done)"), [{ opacity: 0, transform: "scale(1.15)" }, { opacity: 1, transform: "scale(1)" }], hit + 300, 380, { easing: pop });
+      anim(row.querySelector(".badge:not(.done)"), [{ opacity: 0, transform: "scale(.6)" }, { opacity: 1, transform: "scale(1)" }], hit + 420, 420, { easing: pop });
+      const note = row.querySelector(".note"); if (note) anim(note, [{ opacity: 0, transform: "translateY(-14px)" }, { opacity: 1, transform: "none" }], hit + 700, 420, { easing: pop });
+    }
+  },
+  // Office floor plan: one router in a corner leaves dead zones; access points fill every room. mode: "both" | "bad" | "good".
+  coverage(host, t0, dur, items, cfg) {
+    const mode = cfg.mode || "both", rooms = items.length ? items : ["Reception", "Office", "Meeting room", "Store"];
+    const good = mode === "bad" ? null : mode === "good" ? t0 + 300 : t0 + dur * .5;
+    const svg = topicHost(host, `<defs>${hatch("hz", RED)}<clipPath id="fp"><rect x="60" y="120" width="780" height="640" rx="18"/></clipPath>
+      <radialGradient id="cov"><stop offset="0" stop-color="${ORANGE}" stop-opacity=".45"/><stop offset="1" stop-color="${ORANGE}" stop-opacity="0"/></radialGradient>
+      <radialGradient id="cog"><stop offset="0" stop-color="${GREEN}" stop-opacity=".4"/><stop offset="1" stop-color="${GREEN}" stop-opacity="0"/></radialGradient></defs>
+      <g clip-path="url(#fp)"><circle class="pi badc" cx="120" cy="700" r="420" fill="url(#cov)"/>
+        <rect class="dz" x="420" y="120" width="420" height="380" fill="url(#hz)"/><rect class="dz" x="620" y="500" width="220" height="260" fill="url(#hz)"/>
+        ${[[240, 310], [630, 310], [330, 630], [730, 630]].map(([x, y]) => NS("circle", { class: "pi goodc", cx: x, cy: y, r: 250, fill: "url(#cog)" })).join("")}</g>
+      ${NS("rect", { class: "ln w", x: 60, y: 120, width: 780, height: 640, rx: 18, ...D })}
+      ${["M420 120 V 420", "M60 500 H 280 M360 500 H 560 M640 500 H 840", "M620 500 V 760"].map((d) => NS("path", { class: "ln w", d, ...D })).join("")}
+      ${[[240, 300], [630, 300], [330, 640], [730, 640]].map(([x, y], i) => NS("text", { class: "lab", x, y: y + 4, "text-anchor": "middle" }, esc(rooms[i] || ""))).join("")}
+      ${wifiIcon(120, 700, ORANGE, "router")}
+      ${[[240, 360], [630, 360], [330, 590], [730, 590]].map(([x, y]) => wifiIcon(x, y, GREEN, "ap")).join("")}
+      <text class="big dzl" x="630" y="250" text-anchor="middle" fill="${RED}" style="fill:${RED}">No signal</text>
+      <text class="big okl" x="450" y="840" text-anchor="middle" style="fill:${GREEN}">Full coverage</text>`);
+    const q = (s) => [...svg.querySelectorAll(s)];
+    drawIn(q(".w"), t0, 90);
+    q(".lab").forEach((e, i) => fadeIn(e, t0 + 500 + i * 80));
+    if (mode !== "good") {
+      popIn(q(".router")[0], t0 + 600); popIn(q(".badc")[0], t0 + 800, 900);
+      q(".dz").forEach((e, i) => fadeIn(e, t0 + 1400 + i * 150)); fadeIn(q(".dzl")[0], t0 + 1600);
+    } else { q(".router, .badc, .dz, .dzl").forEach((e) => (e.style.opacity = 0)); }
+    if (good) {
+      q(".ap").forEach((e, i) => popIn(e, good + i * 160)); q(".goodc").forEach((e, i) => popIn(e, good + 120 + i * 160, 800));
+      if (mode !== "good") { q(".dz, .dzl").forEach((e) => fadeOut(e, good + 500)); fadeOut(q(".badc")[0], good + 500); }
+      fadeIn(q(".okl")[0], good + 900);
+    } else q(".ap, .goodc, .okl").forEach((e) => (e.style.opacity = 0));
+    const rings = q(".router");
+    tick((ms) => { const p = ((ms - t0) % 1400) / 1400; rings[0].style.transform = `scale(${1 + .12 * Math.sin(p * Math.PI)})`; });
+  },
+  // Messy cables, then a tidy labelled rack with ports lighting up.
+  rack(host, t0, dur, items, cfg) {
+    const tidy = t0 + dur * .45, labels = items.length ? items : ["01", "02", "03", "04", "05", "06", "07", "08"];
+    const cols = ["#E5484D", "#1F9D63", "#0F4C8C", ORANGE, "#0E9384", "currentColor", "#E5484D"];
+    const mess = cols.map((c, i) => { const x0 = 120 + i * 100, x1 = 330 + (i % 3) * 120;
+      return NS("path", { class: "mess", d: `M${x0} 110 C ${900 - x0} ${250 + i * 30}, ${x0 + 60} ${520 - i * 25}, ${x1} 720`, fill: "none", stroke: c, "stroke-width": 8, "stroke-linecap": "round", ...D }); }).join("");
+    const xs = labels.map((_, i) => 210 + i * (480 / Math.max(labels.length - 1, 1)));
+    const svg = topicHost(host, `<g class="before">${mess}${NS("rect", { x: 300, y: 720, width: 300, height: 70, rx: 12, fill: "none", stroke: "currentColor", "stroke-width": 4 })}
+        <text class="big" x="60" y="70" style="fill:${RED}">Before</text></g>
+      <g class="after">${NS("rect", { class: "ln", x: 150, y: 520, width: 600, height: 280, rx: 16, ...D })}
+        ${xs.map((x, i) => NS("path", { class: "cab", d: `M${x} 150 V 575`, fill: "none", stroke: i % 2 ? "#0F4C8C" : ORANGE, "stroke-width": 9, "stroke-linecap": "round", ...D })).join("")}
+        ${xs.map((x) => NS("rect", { class: "pi port", x: x - 18, y: 575, width: 36, height: 30, rx: 5, fill: "currentColor", opacity: .85 })).join("")}
+        ${xs.map((x) => NS("circle", { class: "led", cx: x, cy: 690, r: 9, fill: GREEN })).join("")}
+        ${xs.map((x, i) => NS("text", { class: "small tag", x, y: 135, "text-anchor": "middle" }, esc(labels[i]))).join("")}
+        <text class="big" x="60" y="70" style="fill:${GREEN}">After</text><text class="small" x="450" y="760" text-anchor="middle">Labelled, tested, tidy</text></g>`);
+    const q = (s) => [...svg.querySelectorAll(s)];
+    drawIn(q(".mess"), t0 + 100, 90, 600); fadeIn(q(".before")[0], t0, 200);
+    anim(q(".before")[0], [{ opacity: 1, transform: "scale(1)" }, { opacity: 0, transform: "scale(.9)" }], tidy, 450, { fill: "forwards" });
+    q(".before")[0].style.transformOrigin = "450px 450px";
+    fadeIn(q(".after")[0], tidy, 200); drawIn(q(".after .ln"), tidy + 100); drawIn(q(".cab"), tidy + 300, 90, 420);
+    q(".port").forEach((e, i) => popIn(e, tidy + 500 + i * 90)); q(".tag").forEach((e, i) => fadeIn(e, tidy + 600 + i * 90));
+    const leds = q(".led");
+    tick((ms) => leds.forEach((l, i) => { const on = ms > tidy + 900 + i * 90; l.style.opacity = on ? (Math.sin((ms + i * 377) / 140) > -.3 ? 1 : .25) : 0; }));
+  },
+  // Main internet line breaks; a backup line takes over and data keeps flowing.
+  failover(host, t0, dur, items, cfg) {
+    const brk = t0 + dur * .3, bak = t0 + dur * .5;
+    const svg = topicHost(host, `${NS("rect", { class: "ln w", x: 70, y: 330, width: 220, height: 360, rx: 14, ...D })}
+      ${[0, 1, 2].map((r) => [0, 1].map((c) => NS("rect", { class: "pi win", x: 110 + c * 90, y: 380 + r * 90, width: 50, height: 50, rx: 6, fill: "currentColor", opacity: .25 })).join("")).join("")}
+      <text x="180" y="740" text-anchor="middle">${esc(cfg.from || "Your business")}</text>
+      ${NS("circle", { class: "ln w", cx: 730, cy: 420, r: 110, ...D })}${NS("path", { class: "ln w", d: "M620 420 H 840 M730 310 C 660 380 660 460 730 530 M730 310 C 800 380 800 460 730 530", ...D })}
+      <text x="730" y="580" text-anchor="middle">Internet</text>
+      ${NS("path", { class: "main", d: "M290 440 C 420 380 520 380 620 420", fill: "none", stroke: "currentColor", "stroke-width": 8, "stroke-linecap": "round", ...D })}
+      ${NS("path", { class: "back", d: "M290 640 C 470 800 650 700 700 530", fill: "none", stroke: ORANGE, "stroke-width": 8, "stroke-linecap": "round", ...D })}
+      <g transform="translate(455 395)"><g class="pi x"><circle r="34" fill="${RED}"/><path d="M-13 -13 L13 13 M13 -13 L-13 13" stroke="#fff" stroke-width="7" stroke-linecap="round"/></g></g>
+      <text class="big xl" x="455" y="330" text-anchor="middle" style="fill:${RED}">${esc(cfg.down || "Main line down")}</text>
+      <text class="big bl" x="520" y="800" text-anchor="middle" style="fill:${ORANGE}">${esc(cfg.up || "Backup line on")}</text>
+      <g transform="translate(180 290)"><g class="pi ok"><rect x="-120" y="-30" width="240" height="60" rx="30" fill="${GREEN}"/><text x="0" y="9" text-anchor="middle" style="fill:#fff;font:700 26px Inter">Still online</text></g></g>
+      ${[...Array(6)].map(() => NS("circle", { class: "dot", r: 9, fill: ORANGE })).join("")}`);
+    const q = (s) => [...svg.querySelectorAll(s)];
+    drawIn(q(".w"), t0, 80); q(".win").forEach((e, i) => popIn(e, t0 + 300 + i * 50)); drawIn(q(".main"), t0 + 500, 0, 600);
+    popIn(q(".x")[0], brk); fadeIn(q(".xl")[0], brk + 150);
+    anim(q(".main")[0], [{ stroke: "currentColor", strokeDasharray: "1" }, { stroke: RED, strokeDasharray: ".03 .03" }], brk, 200, { fill: "forwards" });
+    drawIn(q(".back"), bak, 0, 700); fadeIn(q(".bl")[0], bak + 400); popIn(q(".ok")[0], bak + 900);
+    const main = q(".main")[0], back = q(".back")[0], L1 = main.getTotalLength(), L2 = back.getTotalLength(), dots = q(".dot");
+    tick((ms) => dots.forEach((d, i) => {
+      const ph = (((ms - t0) / 1500) + i / dots.length) % 1;
+      let p = null;
+      if (ms > t0 + 1100 && ms < brk) p = main.getPointAtLength(ph * L1);
+      else if (ms > bak + 700) p = back.getPointAtLength(ph * L2);
+      d.style.opacity = p ? 1 : 0; if (p) { d.setAttribute("cx", p.x); d.setAttribute("cy", p.y); }
+    }));
+  },
+  // Shop from above: one camera's view sweeps, a blind spot shows up, a second camera covers it.
+  cctv(host, t0, dur, items, cfg) {
+    const blind = t0 + dur * .35, fix = cfg.fix === false ? null : t0 + dur * .62;
+    const svg = topicHost(host, `<defs>${hatch("hc", RED)}<clipPath id="shop"><rect x="80" y="140" width="740" height="660" rx="14"/></clipPath></defs>
+      <g clip-path="url(#shop)"><polygon class="cone c1" fill="${ORANGE}" opacity=".28"/><polygon class="cone c2" fill="${GREEN}" opacity=".26"/>
+        <rect class="bs" x="545" y="290" width="110" height="320" fill="url(#hc)"/><rect class="bsok" x="545" y="290" width="110" height="320" fill="${GREEN}" opacity=".18"/></g>
+      ${NS("path", { class: "ln w", d: "M80 800 V 140 H 820 V 800 H 560 M420 800 H 80", ...D })}
+      ${[[260, 300], [470, 300]].map(([x, y]) => NS("rect", { class: "pi shelf", x, y, width: 70, height: 300, rx: 8, fill: "currentColor", opacity: .3 })).join("")}
+      ${NS("rect", { class: "pi shelf", x: 610, y: 680, width: 170, height: 70, rx: 8, fill: "currentColor", opacity: .3 })}
+      <text class="small" x="695" y="780" text-anchor="middle">${esc(items[0] || "Counter")}</text><text class="small" x="490" y="835" text-anchor="middle">${esc(items[1] || "Door")}</text>
+      <g transform="translate(115 175)"><g class="pi cam1"><rect x="-26" y="-18" width="52" height="36" rx="8" fill="${ORANGE}"/><circle cx="14" r="8" fill="#fff"/></g></g>
+      <g transform="translate(785 175)"><g class="pi cam2"><rect x="-26" y="-18" width="52" height="36" rx="8" fill="${GREEN}"/><circle cx="-14" r="8" fill="#fff"/></g></g>
+      <text class="big bsl" x="600" y="270" text-anchor="middle" style="fill:${RED}">Blind spot</text>
+      <text class="big okl" x="450" y="100" text-anchor="middle" style="fill:${GREEN}">Covered</text>`);
+    const q = (s) => [...svg.querySelectorAll(s)];
+    drawIn(q(".w"), t0, 0, 700); q(".shelf").forEach((e, i) => popIn(e, t0 + 300 + i * 120)); popIn(q(".cam1")[0], t0 + 600);
+    const c1 = q(".c1")[0], c2 = q(".c2")[0];
+    fadeIn(c1, t0 + 800); fadeIn(q(".bs")[0], blind); fadeIn(q(".bsl")[0], blind + 100);
+    if (fix) { popIn(q(".cam2")[0], fix); fadeIn(c2, fix + 200); fadeOut(q(".bs")[0], fix + 600); fadeOut(q(".bsl")[0], fix + 600); fadeIn(q(".bsok")[0], fix + 700); fadeIn(q(".okl")[0], fix + 800); }
+    else q(".cam2, .c2, .bsok, .okl").forEach((e) => (e.style.opacity = 0));
+    const cone = (x, y, a, w, L = 900) => [[x, y], [x + Math.cos(a - w) * L, y + Math.sin(a - w) * L], [x + Math.cos(a + w) * L, y + Math.sin(a + w) * L]].map((p) => p.join(",")).join(" ");
+    tick((ms) => {
+      const s = Math.sin((ms - t0) / 900);
+      c1.setAttribute("points", cone(115, 175, 0.75 + s * 0.22, 0.26));
+      c2.setAttribute("points", cone(785, 175, 2.2 - s * 0.18, 0.28));
+    });
+  },
+  // A week of recordings with a gap where nothing was saved. cfg.gap: [from, to] day index; cfg.label: why.
+  timeline(host, t0, dur, items, cfg) {
+    const days = items.length ? items : ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"], n = days.length, x0 = 80, W = 740, cw = W / n;
+    const [g0, g1] = cfg.gap || [3, 5], gx = x0 + g0 * cw, gw = (g1 - g0) * cw;
+    const svg = topicHost(host, `<defs>${hatch("ht", RED)}<clipPath id="tl"><rect class="tlc" x="${x0}" y="380" width="0" height="140"/></clipPath></defs>
+      <text class="big" x="${x0}" y="320">${esc(cfg.title || "Recordings")}</text>
+      ${NS("rect", { class: "ln w", x: x0, y: 380, width: W, height: 140, rx: 14, ...D })}
+      <g clip-path="url(#tl)"><rect x="${x0}" y="380" width="${W}" height="140" rx="14" fill="${GREEN}" opacity=".55"/>
+        <rect x="${gx}" y="380" width="${gw}" height="140" fill="#071B31" opacity=".9"/><rect x="${gx}" y="380" width="${gw}" height="140" fill="url(#ht)"/></g>
+      ${days.map((d, i) => NS("text", { class: "small dl", x: x0 + cw * (i + .5), y: 570, "text-anchor": "middle" }, esc(d))).join("")}
+      <line class="ph" x1="${x0}" y1="350" x2="${x0}" y2="550" stroke="${ORANGE}" stroke-width="6"/>
+      <g transform="translate(${gx + gw / 2} 680)"><g class="pi gl"><rect x="-300" y="-46" width="600" height="92" rx="20" fill="${RED}"/>
+        <text y="12" text-anchor="middle" style="fill:#fff;font:700 32px Inter">${esc(cfg.label || "Nothing recorded")}</text></g></g>
+      <path class="arrow" d="M${gx + gw / 2} 630 V 540" stroke="${RED}" stroke-width="6" stroke-linecap="round"/>`);
+    const q = (s) => [...svg.querySelectorAll(s)];
+    drawIn(q(".w"), t0); q(".dl").forEach((e, i) => fadeIn(e, t0 + 300 + i * 60));
+    const clip = q(".tlc")[0], ph = q(".ph")[0], run = Math.max(1600, dur * .55), s0 = t0 + 600;
+    const gapAt = s0 + run * (g0 / n);
+    popIn(q(".gl")[0], gapAt + 300); fadeIn(q(".arrow")[0], gapAt + 200);
+    tick((ms) => { const p = clamp((ms - s0) / run); clip.setAttribute("width", W * p); const x = x0 + W * p; ph.setAttribute("x1", x); ph.setAttribute("x2", x); ph.style.opacity = ms > s0 ? 1 : 0; });
+  },
+  // An enquiry travelling through the system, lighting up each step. items: 3-5 step labels.
+  flow(host, t0, dur, items) {
+    const steps = items.length ? items : ["Website form", "CRM", "Follow-up", "Deal"], n = steps.length;
+    const pts = steps.map((_, i) => [i % 2 ? 640 : 260, 110 + i * (680 / Math.max(n - 1, 1))]);
+    const segs = pts.slice(1).map(([x, y], i) => { const [a, b] = pts[i]; return `M${a} ${b} C ${a} ${(b + y) / 2}, ${x} ${(b + y) / 2}, ${x} ${y}`; });
+    const svg = topicHost(host, `${segs.map((d) => NS("path", { class: "seg", d, fill: "none", stroke: "currentColor", "stroke-width": 5, "stroke-dasharray": "2 14", "stroke-linecap": "round", opacity: .5 })).join("")}
+      ${pts.map(([x, y], i) => at(x, y, "node", NS("rect", { class: "nb", x: -165, y: -52, width: 330, height: 104, rx: 26, fill: "none", stroke: "currentColor", "stroke-width": 4 })
+        + NS("rect", { class: "nf", x: -165, y: -52, width: 330, height: 104, rx: 26, fill: ORANGE, opacity: 0 }) + NS("text", { class: "nt", y: 11, "text-anchor": "middle", style: "font:700 32px Montserrat" }, esc(steps[i])))).join("")}
+      <circle class="dot" r="16" fill="${ORANGE}" stroke="#fff" stroke-width="5"/>
+      <g transform="translate(${pts[n - 1][0] + 200} ${pts[n - 1][1]})"><g class="pi done"><circle r="34" fill="${GREEN}"/><path d="M-14 0 l9 10 l19 -20" fill="none" stroke="#fff" stroke-width="7" stroke-linecap="round"/></g></g>`);
+    const q = (s) => [...svg.querySelectorAll(s)];
+    q(".seg").forEach((e, i) => fadeIn(e, t0 + 200 + i * 100)); q(".node").forEach((e, i) => popIn(e, t0 + 100 + i * 140));
+    const paths = q(".seg"), lens = paths.map((p) => p.getTotalLength()), total = lens.reduce((a, b) => a + b, 0);
+    const go = t0 + 900, run = Math.max(1500, dur - 1900), dot = q(".dot")[0], fills = q(".nf"), texts = q(".nt");
+    const reach = [0]; lens.reduce((acc, l) => (reach.push((acc + l) / total), acc + l), 0);
+    reach.forEach((r, i) => { const at = go + run * r; anim(fills[i], [{ opacity: 0 }, { opacity: 1 }], at, 220, { fill: "forwards" });
+      anim(texts[i], [{ fill: "currentColor" }, { fill: "#ffffff" }], at, 220, { fill: "forwards" }); });
+    popIn(q(".done")[0], go + run + 200);
+    tick((ms) => { const p = eio(clamp((ms - go) / run)); let d = p * total, i = 0; while (i < lens.length - 1 && d > lens[i]) { d -= lens[i]; i++; }
+      const pt = paths[i].getPointAtLength(Math.min(d, lens[i])); dot.setAttribute("cx", pt.x); dot.setAttribute("cy", pt.y); dot.style.opacity = ms > go - 100 ? 1 : 0; });
+  },
+});
+
+function build(reel) {
+  const host = document.getElementById("scenes");
+  const total = reel.scenes.reduce((s, sc) => s + sc.dur, 0);
+  let t = 0, theme = "dark"; const cuts = [];
+  reel.scenes.forEach((sc, i) => {
+    const el = document.createElement("div");
+    const dev = sc.clip && ["phone", "tablet"].includes(sc.clip.frame);
+    el.className = `scene ${sc.theme || "dark"}${sc.clip ? (dev ? " devclip" : " onclip") : ""}`;
+    let html = "";
+    if (sc.clip) html += `<div class="media ${sc.clip.frame || "full"}"><img class="frame"><div class="shade"></div>${sc.clip.tag ? `<div class="tag"><i></i>${esc(sc.clip.tag)}</div>` : ""}</div>`;
+    let words = 0;
+    if (sc.end) {
+      html += `<div class="end"><img src="${reel.logo}"><h1>Zen<span>Stax</span></h1><p>${esc(sc.end.tagline || "").replace(/\|/g, "<br>")}</p>
+        ${sc.end.cta ? `<div class="cta">${esc(sc.end.cta)}</div>` : ""}<div class="title sm url"><span class="w pill">${esc(sc.end.url || "zenstaxit.net")}</span></div></div>`;
+    } else if (sc.title) {
+      const th = titleHtml(sc.title); words = th.n;
+      const align = sc.align || (dev ? "high" : sc.clip?.frame === "card" ? "bottom" : sc.cards ? (sc.cards.place === "above" ? "bottom" : "top") : "center");
+      html += `<div class="copy ${align}"><div class="title ${sc.size || ""} ${sc.textfx || ""}">${th.html}</div>${sc.sub ? `<div class="sub">${esc(sc.sub)}</div>` : ""}</div>`;
+    }
+    if (sc.cards) html += `<div class="cards ${sc.cards.place || "below"}"></div>`;
+    el.innerHTML = html;
+    host.appendChild(el);
+
+    // Background crossfade between light and dark.
+    const next = sc.theme || "dark";
+    if (next !== theme) {
+      anim(document.getElementById("bgl"), [{ opacity: next === "light" ? 0 : 1 }, { opacity: next === "light" ? 1 : 0 }], t, reel.layer === "panels" ? 1 : 450, { fill: "forwards" });  // panels: switch at once, each panel has its own background
+      theme = next;
+    }
+
+    // Scene in / out.
+    // Zoom-blur crossfade in and out, with a light flash on each cut (see the flash ticker below).
+    // The look decides how scenes change (zoom-blur, wipe, circle, push); see sceneIn/sceneOut.
+    if (reel.layer === "panels") {
+      // Pass 1 of the 3D "space" style: each scene simply shows for its own time, with no 2D transition or camera
+      // drift; the 3D camera in space.html does the moving.
+      anim(el, [{ opacity: 1 }, { opacity: 1 }], t, sc.dur, { fill: i === reel.scenes.length - 1 ? "forwards" : "none" });
+      if (i < reel.scenes.length - 1) cuts.push(t + sc.dur);
+    } else {
+      sceneIn(el, t, i === 0);
+      if (i < reel.scenes.length - 1) { sceneOut(el, t + sc.dur); cuts.push(t + sc.dur); }
+      else anim(el, [{ opacity: 1 }, { opacity: 1 }], t, sc.dur);
+    }
+
+    // Footage: one pre-cut JPEG per frame, slow push-out.
+    if (sc.clip) {
+      const img = el.querySelector("img.frame"), start = t, n = sc.clip.frames, idx = i;
+      frameImgs.push(img);
+      tick((ms) => { if (ms < start - 50 || ms > start + sc.dur + 50) return; const f = Math.min(n, Math.max(1, Math.floor((ms - start) / (1000 / 30)) + 1)); const src = `/clip/${idx}/${String(f).padStart(5, "0")}.jpg`; if (img.getAttribute("src") !== src) img.src = src; });
+      if (dev) { devIn(el.querySelector(".media"), t, sc.clip.frame); anim(img, [{ transform: "scale(1.12)" }, { transform: "scale(1)" }], t, sc.dur, { easing: "linear" }); }
+      else anim(el.querySelector(".media"), [{ transform: "scale(1.1)" }, { transform: "scale(1)" }], t, sc.dur, { easing: "linear" });
+      if (sc.clip.frame === "card") anim(el.querySelector(".media"), [{ translate: "0 80px", opacity: 0 }, { translate: "0 0", opacity: 1 }], t, 600, { easing: pop });
+      el.querySelectorAll(".tag i").forEach((d) => anim(d, [{ opacity: 1 }, { opacity: .2 }], t, 1000, { iterations: 30, easing: "steps(2)" }));
+    }
+
+    // Title words blur in as they're spoken.
+    const spans = [...el.querySelectorAll(".copy .w")];
+    const ws = sc.words || [];
+    const speechEnd = ws.length ? ws[ws.length - 1].e : 1500;
+    // The hook (first scene) shows its whole title from frame one: viewers decide in the first half second, so it is
+    // never typed out or animated in (learnings.md: average watch 3.7-6.2s). "instant": true does the same for any scene.
+    const instant = i === 0 || sc.instant;
+    // Ads with the flowing voiceover ("vo": "continuous") reveal titles word by word out of a slot ("mask"), in time
+    // with the voice: each word lands whole and sharp, which reads faster than letter-by-letter typing.
+    const fx = sc.textfx || (LOOK.textfx && window.gsap ? LOOK.textfx : null) || (reel.vo === "continuous" ? "rise" : null);
+    if (instant) { /* title stays fully visible */ }
+    else if (fx) spans.forEach((w, j) => {
+      // Optional effects ("slam", "mask") for one or two scenes per Reel.
+      const at = ws.length === spans.length ? ws[j].s - 80 : 150 + j * Math.min(170, (speechEnd * .5) / Math.max(spans.length, 1));
+      if (fx.startsWith("gs-") && window.GTL) return gsWord(w, fx, t + Math.max(60, at), j);
+      const [frames, wd, we] = wordFrames(fx, false);
+      anim(w, frames, t + Math.max(60, at), wd, { easing: we });
+    });
+    else if (spans.length) {
+      // Default: the title types out letter by letter, in time with the voice, behind a blinking orange cursor.
+      // Letters are hidden, never blurred, so the text stays sharp and the layout doesn't move while it types.
+      const chars = [], title = el.querySelector(".copy .title"), cursor = document.createElement("span");
+      cursor.className = "cursor"; title.appendChild(cursor);
+      spans.forEach((w, j) => {
+        const synced = ws.length === spans.length;
+        const at0 = t + Math.max(60, synced ? ws[j].s - 60 : 150 + j * Math.min(200, (speechEnd * .5) / Math.max(spans.length, 1)));
+        const wordDur = synced ? Math.max(140, ws[j].e - ws[j].s) : 160, txt = w.textContent;
+        const per = Math.min(55, Math.max(22, (wordDur * .85) / Math.max(txt.length, 1)));
+        w.textContent = "";
+        [...txt].forEach((c, k) => { const ch = document.createElement("span"); ch.className = "tc"; ch.textContent = c; w.appendChild(ch); chars.push([ch, at0 + k * per, w]); });
+      });
+      const start = t, end = t + sc.dur, pills = spans.filter((w) => w.classList.contains("pill"));
+      const pillAt = new Map(pills.map((w) => [w, chars.find((c) => c[2] === w)[1]]));
+      tick((ms) => {
+        if (ms < start - 40 || ms > end + 40) return;
+        let last = null;
+        for (const [ch, at] of chars) { const on = ms >= at; ch.style.visibility = on ? "" : "hidden"; if (on) last = ch; }
+        pills.forEach((w) => (w.style.visibility = ms >= pillAt.get(w) ? "visible" : "hidden"));
+        const typing = chars.length && ms < chars[chars.length - 1][1] + 60;
+        const ref = last || chars[0][0], x = last ? ref.offsetLeft + ref.offsetWidth : ref.offsetLeft, line = ref.offsetTop;
+        cursor.style.left = `${x + 6}px`; cursor.style.top = `${line + ref.offsetHeight * .1}px`;
+        cursor.style.visibility = typing || Math.floor((ms - start) / 530) % 2 === 0 ? "visible" : "hidden";
+      });
+    }
+    // Captions: every scene that has words and isn't a centred title or the end card.
+    const capAlign = el.querySelector(".copy")?.classList.contains("center");
+    if (ws.length && !sc.end && !capAlign && sc.captions !== false) {
+      const light = (sc.theme || "dark") === "light" && !sc.clip;
+      const cap = document.createElement("div"); cap.className = `cap cap-${LOOK.caption}${light ? " on-light" : ""}`; el.appendChild(cap);
+      const fg = LOOK.caption === "box" || (light && LOOK.caption === "shadow") ? "#071B31" : "#fff", hiC = "#FF7A1A";
+      const most = LOOK.caption === "pop" ? 1 : 4;
+      const chunks = []; let cur = [];
+      ws.forEach((w, j) => { cur.push(w); const n = ws[j + 1]; if (cur.length >= most || /[.,!?;:]$/.test(w.w) || (cur.length >= 2 && cur.map((x) => x.w).join(" ").length > 16) || !n) { chunks.push(cur); cur = []; } });
+      chunks.forEach((c, k) => {
+        const line = document.createElement("div"); line.className = "capline";
+        line.innerHTML = c.map((w) => `<span class="cw">${esc(w.w)}</span>`).join(""); cap.appendChild(line);
+        const a = t + c[0].s - 60, b = k < chunks.length - 1 ? t + chunks[k + 1][0].s - 60 : t + Math.min(sc.dur - 350, c[c.length - 1].e + 500);
+        anim(line, [{ opacity: 0, transform: "translateY(24px) scale(.94)" }, { opacity: 1, transform: "none" }], a, 160, { fill: "forwards", easing: pop });
+        anim(line, [{ opacity: 1 }, { opacity: 0 }], b, 60, { fill: "forwards" });
+        line.querySelectorAll(".cw").forEach((sp, j) => {
+          sp.style.color = fg;
+          anim(sp, [{ color: fg, transform: "scale(1)" }, { color: hiC, transform: "scale(1.08)" }], t + c[j].s - 30, 90, { fill: "forwards" });
+          if (most > 1) anim(sp, [{ color: hiC, transform: "scale(1.08)" }, { color: fg, transform: "scale(1)" }], t + c[j].e, 120, { fill: "forwards" });
+        });
+      });
+    }
+    // Camera base drift (motion-physics.md, section 6.1): a slow push-in and a small lateral drift that run through the
+    // whole scene, so the frame never parks. It replaced the old 6% punch-in every 2 s, which read as jitter (a zoom
+    // under 12% isn't a felt move) and reversed direction each time. The drift always runs the same way, so momentum carries
+    // across cuts (it used to alternate, which reversed direction at every cut).
+    if (!sc.end && reel.layer !== "panels") {
+      const dx = -22;  // about 2% of the frame width, always the same way: direction never reverses across cuts
+      anim(el, [{ scale: 1, translate: "0 0" }, { scale: 1.07, translate: `${dx}px 0` }], t, sc.dur, { fill: "forwards", easing: "linear" });
+    }
+    el.querySelectorAll(".sub").forEach((s) => anim(s, [{ opacity: 0, transform: "translateY(20px)" }, { opacity: 1, transform: "none" }], t + Math.min(sc.dur - 900, speechEnd * .6), 500));
+    if (sc.cards) CARDS[sc.cards.kind](el.querySelector(".cards"), t, sc.dur, sc.cards.items || [], sc.cards);
+    if (sc.end) {
+      const e = el.querySelector(".end");
+      // keeps creeping in about its centre to the last frame, so the end card never sits still (Cinetic A8)
+      anim(e, [{ scale: 1 }, { scale: 1.06 }], t, sc.dur, { easing: "linear", fill: "forwards" });  // linear: an eased creep stops moving in its last half second (dead frames)
+      anim(e.querySelector("img"), [{ opacity: 0, transform: "scale(.5) rotateY(90deg)" }, { opacity: 1, transform: "none" }], t + 100, 800, { easing: pop });
+      [...e.children].slice(1).forEach((c, j) => anim(c, [{ opacity: 0, transform: "translateY(30px)" }, { opacity: 1, transform: "none" }], t + 450 + j * 260, 500));
+    }
+    t += sc.dur;
+  });
+  // Backdrop and cut effects for this Reel's look.
+  tick(buildBackdrop(cuts)); tick(cutFx(cuts));
+  return total;
+}
+window.setTime = async (ms) => {
+  for (const a of anims) a.currentTime = ms;
+  if (window.GTL) window.GTL.seek(ms / 1000, false);
+  for (const f of tickers) f(ms);
+  await Promise.all(frameImgs.filter((i) => i.getAttribute("src")).map((i) => (i.complete && i.naturalWidth ? null : i.decode().catch(() => null))));
+};
+// Build once the fonts are in, so measured positions (e.g. where a moving card lands) are final.
+window.READY = document.fonts.ready.then(async () => {
+  // three.js only loads when a scene needs it.
+  if (window.REEL.scenes.some((sc) => sc.cards?.kind === "wall3d")) {
+    window.T3 = await import("three"); window.T3Room = (await import("/vendor/RoomEnvironment.js")).RoomEnvironment;
+    await Promise.all(["700 40px Montserrat", "600 26px Inter"].map((f) => document.fonts.load(f)));  // card faces are drawn on canvas
+  }
+  // GSAP only loads for the looks that use it (or a scene with a "gs-*" textfx).
+  if (LOOK.textfx || window.REEL.scenes.some((sc) => String(sc.textfx || "").startsWith("gs-"))) {
+    for (const f of ["gsap.min.js", "SplitText.min.js", "ScrambleTextPlugin.min.js"]) await new Promise((ok) => {
+      const s = document.createElement("script"); s.src = `/vendor/${f}`; s.onload = ok; s.onerror = ok; document.head.appendChild(s); });
+    if (window.gsap) { gsap.registerPlugin(SplitText, ScrambleTextPlugin); gsap.ticker.lagSmoothing(0); window.GTL = gsap.timeline({ paused: true }); }
+  }
+  window.TOTAL = build(window.REEL); return window.TOTAL;
+});
+</script>
+</body>
+</html>
