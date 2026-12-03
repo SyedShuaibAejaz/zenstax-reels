@@ -1,0 +1,30 @@
+# One Gemini voice take per line (for Reels built outside the autopilot, e.g. the Blender reels).
+name: Voice lines
+on:
+  workflow_dispatch:
+    inputs:
+      voice:
+        default: "Achird"
+      lines:
+        description: "JSON array of lines"
+        required: true
+permissions:
+  contents: read
+jobs:
+  voice:
+    runs-on: ubuntu-latest
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: |
+          printf '%s' '${{ inputs.lines }}' > lines.json
+          python tools/voice_lines.py "${{ inputs.voice }}" lines.json voice
+      - uses: actions/upload-artifact@v4
+        with:
+          name: voice-lines
+          path: voice/*.wav
+          retention-days: 7
