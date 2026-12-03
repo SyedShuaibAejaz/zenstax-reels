@@ -600,11 +600,15 @@ def sfx_track(cues, n):
     pop = (0.16 * np.sin(2 * np.pi * (900 * kp - 2200 * kp ** 2)) * np.exp(-kp / 0.022)).astype(np.float32)
     kh = np.arange(int(0.5 * SR)) / SR
     hit = (0.18 * np.sin(2 * np.pi * 55 * kh) * np.exp(-kh / 0.16)).astype(np.float32)
+    def vary(sig, ratio, gain):  # never play one sample identically twice (saas-animation sound rules): pitch + level
+        idx = np.arange(0, len(sig) - 1, ratio)
+        return (np.interp(idx, np.arange(len(sig)), sig) * gain).astype(np.float32)
+    npop = nwh = 0
     for c in cues:
         if c["type"] == "whoosh":
-            put(whoosh, c["t"] - 0.28)
-        elif c["type"] == "pop":
-            put(pop, c["t"] - 0.045)
+            put(vary(whoosh, (0.92, 1.0, 1.08)[nwh % 3], (0.85, 1.0, 0.9)[nwh % 3]), c["t"] - 0.28); nwh += 1
+        elif c["type"] == "pop":  # rows in one card climb in pitch, like a ratchet
+            put(vary(pop, 0.94 + 0.06 * (npop % 5), 0.8 + 0.05 * (npop % 3)), c["t"] - 0.045); npop += 1
         elif c["type"] == "hit":
             put(hit, c["t"] - 0.03)
     return out

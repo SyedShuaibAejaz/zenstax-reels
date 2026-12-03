@@ -96,7 +96,7 @@ if (process.env.REEL_CUES_OUT) writeFileSync(process.env.REEL_CUES_OUT, JSON.str
 // left double images on fast moves.
 // space.html blurs inside the page (8 sub-frames per frame in WebGL), and pass 1 of the space style is a flat source:
 // both render one snapshot per frame here.
-const SUB = reel.style === "space3d" || process.env.REEL_FRAMES_OUT ? 1 : Math.max(1, +(process.env.REEL_SUBFRAMES ?? (reel.style === "director" ? 1 : 4)));  // director renders at 60fps, which is smooth without blur frames
+const SUB = reel.style === "space3d" || process.env.REEL_FRAMES_OUT ? 1 : Math.max(1, +(process.env.REEL_SUBFRAMES ?? (reel.style === "director" ? 4 : 4)));  // 4 snapshots over a 180-degree shutter: real motion blur, no ghosting (render time is free on the public runners)
 const SHUTTER = +(process.env.REEL_SHUTTER ?? 180);
 // Frames go to numbered files, then ffmpeg encodes them: piping JPEGs straight into ffmpeg dropped about 7% of
 // frames (the video came out shorter than the voice, and -shortest then cut the CTA line).
