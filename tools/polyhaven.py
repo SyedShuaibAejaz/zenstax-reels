@@ -2,12 +2,19 @@
   python tools/polyhaven.py catalog <out.json>                 compact list of every model, HDRI and texture
   python tools/polyhaven.py fetch <out_dir> <res> id [id...]   download assets (models as glTF with textures,
                                                                HDRIs as .hdr, textures as jpg maps)"""
-import json, os, sys, urllib.request
+import json, os, sys, time, urllib.request
 UA = {"User-Agent": "zenstax-reels/1.0 (+https://zenstaxit.net)"}
 def get(url): return json.load(urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=120))
-def dl(url, path):
+def dl(url, path, tries=5):
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=300) as r, open(path, "wb") as f: f.write(r.read())
+    for k in range(tries):
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=300) as r: data = r.read()
+            break
+        except OSError as e:
+            if k == tries - 1: raise
+            print("retry", url, e, flush=True); time.sleep(5 * (k + 1))
+    open(path, "wb").write(data)
 cmd = sys.argv[1]
 if cmd == "catalog":
     out = {}

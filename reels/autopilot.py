@@ -91,9 +91,14 @@ def sb(path, method="GET", body=None, prefer=None):
 def day_posts(day):
     start = dt.datetime.combine(day, dt.time(0), DUBAI).isoformat()
     end = dt.datetime.combine(day + dt.timedelta(days=1), dt.time(0), DUBAI).isoformat()
-    q = urllib.parse.urlencode([("select", "id,format,scheduled_at,status"), ("scheduled_at", f"gte.{start}"),
+    q = urllib.parse.urlencode([("select", "id,format,topic,scheduled_at,status"), ("scheduled_at", f"gte.{start}"),
                                 ("scheduled_at", f"lt.{end}"), ("status", "neq.rejected")])
     return sb(f"social_posts?{q}")
+
+
+def is_normal_reel(p):
+    """The daily 3D Reel (topic "3D Reel: ...") shares the day; only a normal Reel counts as this day's Reel."""
+    return p["format"] == "reel" and not (p.get("topic") or "").startswith("3D Reel")
 
 
 def performance():
@@ -339,7 +344,7 @@ def check(spec, rot, clips_ok):
 def cmd_make(day, dry):
     if not dry:
         taken = day_posts(day)
-        if any(p["format"] == "reel" for p in taken):
+        if any(is_normal_reel(p) for p in taken):
             print(json.dumps({"skip": f"{day} already has a Reel"}))
             return
     rot = json.load(open(ROTATION))
@@ -416,7 +421,7 @@ def cmd_make(day, dry):
 
 def cmd_schedule(slug, day):
     taken = day_posts(day)
-    if any(p["format"] == "reel" for p in taken):
+    if any(is_normal_reel(p) for p in taken):
         print(json.dumps({"skip": f"{day} already has a Reel"}))
         return
     busy = {dt.datetime.fromisoformat(p["scheduled_at"].replace("Z", "+00:00")).astimezone(DUBAI).strftime("%H:%M") for p in taken}

@@ -2,9 +2,7 @@
   "_about": "Reels autopilot settings (docs/instagram/autopilot.md). approve=false: each Reel lands as a draft on /social/posts and only posts once Shuaib approves it. times: first free one that day (Dubai). A day that already has a Reel is skipped.",
   "approve": false,
   "times": [
-    "19:00",
-    "13:00",
-    "21:00"
+    "13:00"
   ],
   "gemini_models": [
     "gemini-flash-lite-latest",
