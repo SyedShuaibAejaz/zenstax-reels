@@ -163,6 +163,11 @@ jobs:
           merge-multiple: true
       - name: Overlay, sound, mix
         run: |
+          python - <<'PY'
+          # the plan must carry its Dubai date and a slug made from it
+          import json; p = json.load(open("run/plan.json")); day = "${{ needs.plan.outputs.day }}"
+          if p.get("day") != day: p["day"] = day; p["slug"] = f"3d-{p['product'].replace('_', '-')}-{day}"; json.dump(p, open("run/plan.json", "w"), indent=1)
+          PY
           sudo apt-get update -q && sudo apt-get install -yq ffmpeg >/dev/null && pip install -q numpy
           ls run/frames | wc -l
           ffmpeg -y -loglevel error -framerate 24 -start_number 0 -i run/frames/%05d.png -c:v libx264 -preset slow -crf 12 -pix_fmt yuv420p run/silent.mp4
