@@ -20,7 +20,7 @@ if cmd == "draft":
     when = dt.datetime.combine(dt.date.fromisoformat(p["day"]), dt.time(20, 0), DUBAI)
     row = {"week_of": (when.date() - dt.timedelta(days=when.weekday())).isoformat(), "scheduled_at": when.isoformat(), "format": "reel",
            "topic": f"3D Reel: {p['product'].replace('_', ' ')} ({p['room']['time'].replace('_', ' ')}, {p['hook_style']})", "pillar": "service", "slides": [],
-           "caption": p["caption"], "status": "draft", "video_url": f"/reels/{p['slug']}.mp4", "cover_url": f"/reels/{p['slug']}.jpg",
+           "caption": p["caption"], "status": "draft", "video_url": os.environ.get("REEL_VIDEO_URL") or f"/reels/{p['slug']}.mp4", "cover_url": os.environ.get("REEL_COVER_URL") or f"/reels/{p['slug']}.jpg",
            "instagram": True, "facebook": True, "fb_status": "pending", "tiktok_status": "pending",
            "tiktok": {"privacy_level": "SELF_ONLY", "allow_comment": False, "brand_organic": False, "brand_content": False, "consented_at": None}}
     print(json.dumps(sb("social_posts", row)[0]["id"]))

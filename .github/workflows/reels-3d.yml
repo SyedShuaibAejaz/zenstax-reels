@@ -182,11 +182,16 @@ jobs:
         env:
           CRM_DIR: ${{ github.workspace }}/crm
         run: |
-          cp run/$SLUG.mp4 run/$SLUG.jpg crm/public/reels/
+          # Video to Supabase Storage (bucket "reels"); only if that fails does it go into the CRM repo as before.
+          if urls=$(python engine/reels/store.py put run/$SLUG.mp4 run/$SLUG.jpg); then
+            export REEL_VIDEO_URL=$(echo "$urls" | sed -n 1p) REEL_COVER_URL=$(echo "$urls" | sed -n 2p); IN_REPO=
+          else
+            mkdir -p crm/public/reels && cp run/$SLUG.mp4 run/$SLUG.jpg crm/public/reels/; IN_REPO=1
+          fi
           mkdir -p crm/scripts/reels/3d && cp run/plan.json crm/scripts/reels/3d/$SLUG.json
           python engine/blender3d/plan3d.py record run
           cd crm && git config user.name "ZenStax autopilot" && git config user.email "autopilot@zenstaxit.net"
-          git add public/reels/$SLUG.mp4 public/reels/$SLUG.jpg scripts/reels/3d && git commit -q -m "3D Reel: $SLUG"
+          git add scripts/reels/3d && { [ -z "$IN_REPO" ] || git add -f public/reels/$SLUG.mp4 public/reels/$SLUG.jpg; } && git commit -q -m "3D Reel: $SLUG"
           ok=; for i in 1 2 3 4 5; do git pull --rebase -q origin main && git push -q origin HEAD:main && ok=1 && break; sleep $((RANDOM % 15 + 5)); done
           test -n "$ok"
           cd .. && python engine/blender3d/schedule3d.py draft run
