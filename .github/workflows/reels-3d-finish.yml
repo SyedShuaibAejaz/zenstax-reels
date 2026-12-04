@@ -1,0 +1,94 @@
+# Finish a Reels 3D run again from its saved plan and frames, when only the finish job failed (no re-render).
+name: Reels 3D finish
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "Reels 3D run id whose plan and frames to use"
+        required: true
+      day:
+        description: "Dubai date of the Reel (YYYY-MM-DD)"
+        required: true
+permissions:
+  contents: read
+  actions: read
+env:
+  GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+  SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+  SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+jobs:
+  finish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: engine
+      - uses: actions/checkout@v4
+        with:
+          repository: SyedShuaibAejaz/zenstax-crm
+          token: ${{ secrets.CRM_TOKEN }}
+          path: crm
+          sparse-checkout: |
+            public/reels
+            scripts/reels/3d
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/download-artifact@v4
+        with:
+          name: plan
+          path: run
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: frames-*
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ github.token }}
+          path: run/frames
+          merge-multiple: true
+      - name: Overlay, sound, mix
+        run: |
+          python - <<'PY'
+          # the plan must carry its Dubai date and a slug made from it
+          import json; p = json.load(open("run/plan.json")); day = "${{ inputs.day }}"
+          if p.get("day") != day: p["day"] = day; p["slug"] = f"3d-{p['product'].replace('_', '-')}-{day}"; json.dump(p, open("run/plan.json", "w"), indent=1)
+          PY
+          sudo apt-get update -q && sudo apt-get install -yq ffmpeg >/dev/null && pip install -q numpy
+          ls run/frames | wc -l
+          ffmpeg -y -loglevel error -framerate 24 -start_number 0 -i run/frames/%05d.png -c:v libx264 -preset slow -crf 12 -pix_fmt yuv420p run/silent.mp4
+          cd engine/blender3d && npm i -s --no-save playwright@1.49.1 >/dev/null && npx playwright install --with-deps chromium >/dev/null && node overlay3d.mjs ${{ github.workspace }}/run && cd -
+          python engine/blender3d/sfx3d.py run
+          SLUG=$(python -c "import json;print(json.load(open('run/plan.json'))['slug'])"); echo "SLUG=$SLUG" >> $GITHUB_ENV
+          bash engine/blender3d/finish3d.sh ${{ github.workspace }}/run ${{ github.workspace }}/run/$SLUG.mp4
+          T=$(python -c "import json;p=json.load(open('run/plan.json'));b=next((x for k in ('lights','climate','curtains') for x in p['beats'] if x['kind']==k),None);print(b['t1']-0.8 if b else p['length']*0.6)")
+          ffmpeg -y -loglevel error -ss $T -i run/$SLUG.mp4 -frames:v 1 -q:v 3 run/$SLUG.jpg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: reel-3d
+          path: |
+            run/*.mp4
+            run/*.jpg
+            run/plan.json
+          retention-days: 14
+      - name: Push to the CRM and schedule the 20:00 draft
+        env:
+          CRM_DIR: ${{ github.workspace }}/crm
+        run: |
+          # Video to Supabase Storage (bucket "reels"); only if that fails does it go into the CRM repo as before.
+          if urls=$(python engine/reels/store.py put run/$SLUG.mp4 run/$SLUG.jpg); then
+            export REEL_VIDEO_URL=$(echo "$urls" | sed -n 1p) REEL_COVER_URL=$(echo "$urls" | sed -n 2p); IN_REPO=
+          else
+            mkdir -p crm/public/reels && cp run/$SLUG.mp4 run/$SLUG.jpg crm/public/reels/; IN_REPO=1
+          fi
+          mkdir -p crm/scripts/reels/3d && cp run/plan.json crm/scripts/reels/3d/$SLUG.json
+          python engine/blender3d/plan3d.py record run
+          cd crm && git config user.name "ZenStax autopilot" && git config user.email "autopilot@zenstaxit.net"
+          git add scripts/reels/3d && { [ -z "$IN_REPO" ] || git add -f public/reels/$SLUG.mp4 public/reels/$SLUG.jpg; } && git commit -q -m "3D Reel: $SLUG"
+          ok=; for i in 1 2 3 4 5; do git pull --rebase -q origin main && git push -q origin HEAD:main && ok=1 && break; sleep $((RANDOM % 15 + 5)); done
+          test -n "$ok"
+          cd .. && python engine/blender3d/schedule3d.py draft run
