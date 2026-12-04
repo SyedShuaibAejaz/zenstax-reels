@@ -1,0 +1,30 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+@font-face { font-family: G; src: url("fonts/sg.woff2"); font-weight: 700; }
+@font-face { font-family: I; src: url("fonts/inter.otf"); font-weight: 500; } @font-face { font-family: I; src: url("fonts/inter-r.otf"); font-weight: 400; }
+* { margin: 0; box-sizing: border-box; } body { background: transparent; color: #F1F5F9; font-family: I; }
+.s { width: 1080px; height: 2340px; background: radial-gradient(ellipse at 50% 0%, #1b2236, #0b0f19 60%); padding: 0 64px; position: relative; overflow: hidden; }
+.st { height: 130px; display: flex; justify-content: space-between; align-items: flex-end; padding: 0 10px 20px; font: 500 40px I; }
+.hd { margin-top: 70px; font: 400 40px I; color: #94a3b8; } h1 { font: 700 96px G; letter-spacing: -3px; margin-top: 8px; }
+.hero { margin-top: 70px; height: 420px; border-radius: 56px; padding: 56px; position: relative; overflow: hidden; }
+.hero .t { font: 700 72px G; letter-spacing: -2px; } .hero .d { font: 400 38px I; margin-top: 14px; opacity: .85; }
+.hero .ic { position: absolute; right: 56px; top: 56px; width: 120px; height: 120px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font: 700 64px G; }
+.grid { display: grid; grid-template-columns: 1fr 1fr; gap: 36px; margin-top: 44px; }
+.tile { height: 330px; border-radius: 48px; background: #151c2e; border: 2px solid rgba(255,255,255,.06); padding: 44px; position: relative; }
+.tile .n { font: 700 50px G; letter-spacing: -1px; margin-top: 90px; } .tile .v { font: 400 34px I; color: #94a3b8; margin-top: 10px; }
+.tile .dot { position: absolute; left: 44px; top: 44px; width: 76px; height: 76px; border-radius: 24px; background: #1f2840; }
+.on { background: #f8f4ec; color: #0b0f19; } .on .v { color: #6b5a3e; } .on .dot { background: #f5c97a; }
+.th { width: 600px; height: 900px; border-radius: 0; background: #0c0f16; color: #e8edf5; padding: 70px 60px; position: relative; }
+.th .big { font: 700 300px G; letter-spacing: -14px; margin-top: 120px; } .th .big sup { font-size: 120px; letter-spacing: 0; vertical-align: 120px; }
+.th .lab { font: 500 46px I; color: #06B6D4; } .th .sm { font: 400 38px I; color: #7c8798; margin-top: 30px; }
+</style></head><body><div id="r"></div><script>
+const Q = new URLSearchParams(location.search), id = Q.get("id"), NAME = Q.get("name") || "Arrive home";
+const tiles = (on) => [["Lights", on ? "6 on · warm" : "Off"], ["Curtains", on ? "Closing" : "Open"], ["Climate", on ? "Cooling to 22°" : "27° inside"], ["Music", "Off"]]
+  .map(([n, v], i) => `<div class="tile ${on && i < 3 ? "on" : ""}"><div class="dot"></div><div class="n">${n}</div><div class="v">${v}</div></div>`).join("");
+const app = (on) => `<div class="s"><div class="st"><span>7:48</span><span>●●● ▮</span></div><div class="hd">Good evening</div><h1>Home</h1>
+  <div class="hero" style="background:${on ? "linear-gradient(135deg,#06B6D4,#0891b2)" : "#151c2e"};${on ? "box-shadow:0 0 120px rgba(6,182,212,.45)" : "border:2px solid rgba(6,182,212,.35)"}">
+  <div class="t">${NAME}</div><div class="d">${on ? "Running now" : "Lights, curtains, AC"}</div><div class="ic" style="background:${on ? "rgba(255,255,255,.22)" : "rgba(6,182,212,.18)"};color:${on ? "#fff" : "#06B6D4"}">${on ? "✓" : "⌂"}</div></div>
+  <div class="grid">${tiles(on)}</div></div>`;
+const P = { app0: () => app(false), app1: () => app(true),
+  thermo: () => `<div class="th"><div class="lab">Cooling</div><div class="big">22<sup>°</sup></div><div class="sm">Living room · fan auto</div></div>` };
+document.getElementById("r").innerHTML = P[id]();
+</script></body></html>

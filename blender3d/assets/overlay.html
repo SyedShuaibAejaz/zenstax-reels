@@ -1,0 +1,51 @@
+<!doctype html><html><head><meta charset="utf-8">
+<style>
+@font-face { font-family: G; src: url("fonts/sg.woff2"); font-weight: 700; }
+@font-face { font-family: M; src: url("fonts/mono.woff2"); font-weight: 500; }
+* { margin: 0; box-sizing: border-box; } html, body { width: 1080px; height: 1920px; background: transparent; overflow: hidden; }
+#shade { position: absolute; inset: 0 0 auto 0; height: 760px; background: linear-gradient(rgba(4,6,12,.86), rgba(4,6,12,.55) 50%, transparent); }
+.h { position: absolute; left: 80px; right: 80px; top: 250px; font: 700 104px/1.04 G; letter-spacing: -3.2px; color: #F8FAFC; }
+.h .l2 { color: #06B6D4; }
+.w { display: inline-block; will-change: transform, filter, opacity; }
+.eb { position: absolute; left: 82px; top: 196px; font: 500 30px M; letter-spacing: 1px; color: #94a3b8; text-transform: lowercase; }
+.eb b { color: #06B6D4; font-weight: 500; }
+#end { position: absolute; inset: 0; background: #070B14; opacity: 0; }
+#logo { position: absolute; left: 50%; top: 20px; width: 260px; transform: translateX(-50%); }
+#logoMask { position: absolute; left: 0; right: 0; top: 740px; height: 300px; overflow: hidden; }
+#sweep { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
+#tag { position: absolute; left: 0; right: 0; top: 1090px; text-align: center; font: 700 64px G; letter-spacing: -1.6px; color: #F8FAFC; }
+#cta { position: absolute; left: 50%; top: 1230px; transform: translateX(-50%); padding: 26px 54px; border-radius: 999px; background: #06B6D4; color: #04111a; font: 700 46px G; }
+#url { position: absolute; left: 0; right: 0; top: 1390px; text-align: center; font: 500 34px M; color: #94a3b8; }
+</style></head><body>
+<div id="shade"></div><div id="heads"></div>
+<div id="end"><div id="logoMask"><img id="logo" src="fonts/logo.svg"></div><div id="tag"></div><div id="cta">Comment “SMART”</div><div id="url">zenstaxit.net</div></div>
+<script src="plan.js"></script>
+<script>
+const H = window.PLAN.beats.filter((b) => b.kind !== "end" && b.head && b.head.length).map((b, i) => [b.t0 + 0.15, b.t1 - 0.25, `0${i + 1} / ${b.kind === "tap" ? "one tap" : b.kind}`, b.head[0], b.head[1] || ""]);
+const END0 = window.PLAN.beats.find((b) => b.kind === "end").t0;
+const clamp = (x) => Math.max(0, Math.min(1, x)), ease = (x) => 1 - Math.pow(1 - clamp(x), 4), eIn = (x) => clamp(x) ** 3;
+const heads = document.getElementById("heads");
+const els = H.map(([a, b, eb, l1, l2]) => { const d = document.createElement("div");
+  d.innerHTML = `<div class="eb"><b>${eb.split(" / ")[0]} /</b> ${eb.split(" / ")[1]}</div><div class="h"><div>${l1.split(" ").map((w) => `<span class="w">${w}</span>`).join(" ")}</div><div class="l2">${l2 ? l2.split(" ").map((w) => `<span class="w">${w}</span>`).join(" ") : ""}</div></div>`;
+  heads.appendChild(d); return { a, b, d, ws: [...d.querySelectorAll(".w")], eb: d.querySelector(".eb") }; });
+window.setTime = (t) => {
+  let shade = 0;
+  els.forEach(({ a, b, d, ws, eb }) => {
+    const out = eIn((t - (b - 0.3)) / 0.3), on = t > a - 0.05 && t < b + 0.05; d.style.display = on ? "block" : "none"; if (!on) return;
+    shade = Math.max(shade, clamp((t - a + 0.2) / 0.4) * (1 - out));
+    eb.style.opacity = clamp((t - a) / 0.35) * (1 - out);
+    ws.forEach((w, j) => { const p = ease((t - a - 0.12 - j * 0.07) / 0.45), q = Math.min(p, 1 - out);
+      w.style.opacity = q; w.style.filter = q < .995 ? `blur(${(1 - q) * 16}px)` : "none"; w.style.transform = `translateY(${((1 - p) * .3 - out * .18)}em)`; });
+  });
+  document.getElementById("shade").style.opacity = shade;
+  // end card: the screen's white flare hands over to obsidian, the logo rises through a mask, then the CTA
+  const e = clamp((t - (END0 - 0.25)) / 0.35); const end = document.getElementById("end"); end.style.opacity = e;
+  const lg = ease((t - END0 - 0.05) / 0.7); document.getElementById("logo").style.transform = `translate(-50%, ${(1 - lg) * 280}px)`;
+  const tg = document.getElementById("tag"); const words = ["Your", "home,", "one", "tap."];
+  tg.innerHTML = words.map((w, j) => { const p = ease((t - END0 - 0.55 - j * 0.07) / 0.45); return `<span class="w" style="opacity:${p};filter:blur(${(1 - p) * 14}px);transform:translateY(${(1 - p) * .3}em)">${w}</span>`; }).join(" ");
+  const c = ease((t - END0 - 1.1) / 0.5), u = ease((t - END0 - 1.35) / 0.5);
+  const cta = document.getElementById("cta"); cta.style.opacity = c; cta.style.filter = `blur(${(1 - c) * 10}px)`;
+  const url = document.getElementById("url"); url.style.opacity = u;
+};
+window.setTime(0);
+</script></body></html>

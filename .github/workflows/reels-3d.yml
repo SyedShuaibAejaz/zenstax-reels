@@ -1,0 +1,192 @@
+# Daily photoreal 3D Reel (free: Gemini writes, Blender renders on public-repo runners, no Claude).
+# plan: Gemini script + caption -> one voice take -> timing -> screen textures -> camera clearance check -> QA stills
+# render: 20 parallel jobs, Cycles; finish: overlay, sound, mix, push to the CRM, 20:00 draft for approval.
+# Starts 12:35 Dubai (after the Gemini voice quota resets at 12:00); 14:35 is a retry that does nothing if 12:35 worked.
+name: Reels 3D
+on:
+  schedule:
+    - cron: "35 8 * * *"
+    - cron: "35 10 * * *"
+  workflow_dispatch:
+    inputs:
+      date:
+        description: "Dubai date (YYYY-MM-DD). Empty = today."
+        default: ""
+      samples:
+        default: "48"
+permissions:
+  contents: read
+concurrency:
+  group: reels-3d
+  cancel-in-progress: false
+env:
+  GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+  SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+  SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    outputs:
+      go: ${{ steps.day.outputs.go }}
+      day: ${{ steps.day.outputs.day }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: engine
+      - uses: actions/checkout@v4
+        with:
+          repository: SyedShuaibAejaz/zenstax-crm
+          token: ${{ secrets.CRM_TOKEN }}
+          path: crm
+          sparse-checkout: |
+            .claude/skills
+            scripts/reels/3d
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Which day, and is it already done?
+        id: day
+        run: |
+          pip install -q numpy
+          DAY="${{ inputs.date }}"; [ -z "$DAY" ] && DAY=$(TZ=Asia/Dubai date +%F)
+          echo "day=$DAY" >> $GITHUB_OUTPUT
+          if python engine/blender3d/schedule3d.py exists "$DAY"; then echo "go=no" >> $GITHUB_OUTPUT; echo "$DAY already has a 3D Reel"; else echo "go=yes" >> $GITHUB_OUTPUT; fi
+      - name: Script (Gemini), voice, timing
+        if: steps.day.outputs.go == 'yes'
+        env:
+          CRM_DIR: ${{ github.workspace }}/crm
+        run: |
+          python engine/blender3d/plan3d.py plan run "${{ steps.day.outputs.day }}"
+          python engine/blender3d/plan3d.py voice run
+          python engine/blender3d/plan3d.py time run
+      - name: Screen textures
+        if: steps.day.outputs.go == 'yes'
+        run: |
+          cd engine/blender3d && npm i -s --no-save playwright@1.49.1 >/dev/null && npx playwright install --with-deps chromium >/dev/null
+          node ui3d.mjs ${{ github.workspace }}/run
+      - name: Assets, camera check, QA stills
+        if: steps.day.outputs.go == 'yes'
+        run: |
+          pip install -q bpy==5.3.0
+          python engine/tools/polyhaven.py fetch ph 2k $(python engine/blender3d/plan3d.py assets run)
+          ok=
+          for i in 1 2 3 4 5; do
+            if PH_DIR=ph python engine/blender3d/kit_room.py run/plan.json --check; then ok=1; break; fi
+            python engine/blender3d/plan3d.py recam run $i
+          done
+          test -n "$ok"
+          W=360 S=16 PH_DIR=ph python engine/blender3d/kit_room.py run/plan.json --stills run/stills 2>&1 | grep -E "Error|Traceback" || true
+          python - <<'PY'
+          # a still that is almost black or blown out means a broken shot: stop before 20 machines render it
+          import glob, sys, numpy as np
+          from PIL import Image
+          bad = []
+          for f in sorted(glob.glob("run/stills/*.png")):
+              a = np.asarray(Image.open(f).convert("L"), dtype=float) / 255
+              floor = 0.008 if ("hook" in f or "tap" in f) else 0.06   # the hook and the tap are dark on purpose
+              if a.mean() < floor or a.mean() > 0.93 or a.std() < 0.01: bad.append((f, round(a.mean(), 3)))
+          print("stills ok" if not bad else f"bad stills: {bad}"); sys.exit(1 if bad else 0)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: steps.day.outputs.go == 'yes'
+        with:
+          name: plan
+          path: run
+          retention-days: 3
+  render:
+    needs: plan
+    if: needs.plan.outputs.go == 'yes'
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        chunk: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/download-artifact@v4
+        with:
+          name: plan
+          path: run
+      - run: pip install -q bpy==5.3.0
+      - name: Render my frames
+        run: |
+          python tools/polyhaven.py fetch ph 2k $(python blender3d/plan3d.py assets run)
+          LAST=$(python -c "import json;p=json.load(open('run/plan.json'));e=[b['t0'] for b in p['beats'] if b['kind']=='end'][0];print(int((e+0.4)*24))")
+          N=20; per=$(( (LAST + N) / N )); a=$(( ${{ matrix.chunk }} * per )); b=$(( a + per - 1 )); [ $b -gt $LAST ] && b=$LAST
+          echo "frames $a-$b of $LAST"; mkdir -p out
+          if [ $a -le $LAST ]; then PH_DIR=ph python blender3d/kit_room.py run/plan.json out 1080 ${{ inputs.samples || '48' }} $a $b 2>&1 | grep -E "^frame|Error|Traceback"; fi
+          ls out | wc -l
+      - uses: actions/upload-artifact@v4
+        with:
+          name: frames-${{ matrix.chunk }}
+          path: out/*.png
+          retention-days: 2
+          if-no-files-found: ignore
+  finish:
+    needs: [plan, render]
+    if: needs.plan.outputs.go == 'yes'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: engine
+      - uses: actions/checkout@v4
+        with:
+          repository: SyedShuaibAejaz/zenstax-crm
+          token: ${{ secrets.CRM_TOKEN }}
+          path: crm
+          sparse-checkout: |
+            public/reels
+            scripts/reels/3d
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/download-artifact@v4
+        with:
+          name: plan
+          path: run
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: frames-*
+          path: run/frames
+          merge-multiple: true
+      - name: Overlay, sound, mix
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq ffmpeg >/dev/null && pip install -q numpy
+          ls run/frames | wc -l
+          ffmpeg -y -loglevel error -framerate 24 -start_number 0 -i run/frames/%05d.png -c:v libx264 -preset slow -crf 12 -pix_fmt yuv420p run/silent.mp4
+          cd engine/blender3d && npm i -s --no-save playwright@1.49.1 >/dev/null && npx playwright install --with-deps chromium >/dev/null && node overlay3d.mjs ${{ github.workspace }}/run && cd -
+          python engine/blender3d/sfx3d.py run
+          SLUG=$(python -c "import json;print(json.load(open('run/plan.json'))['slug'])"); echo "SLUG=$SLUG" >> $GITHUB_ENV
+          bash engine/blender3d/finish3d.sh ${{ github.workspace }}/run ${{ github.workspace }}/run/$SLUG.mp4
+          T=$(python -c "import json;p=json.load(open('run/plan.json'));b=[x for x in p['beats'] if x['kind']=='lights'][0];print(b['t1']-0.8)")
+          ffmpeg -y -loglevel error -ss $T -i run/$SLUG.mp4 -frames:v 1 -q:v 3 run/$SLUG.jpg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: reel-3d
+          path: |
+            run/*.mp4
+            run/*.jpg
+            run/plan.json
+          retention-days: 14
+      - name: Push to the CRM and schedule the 20:00 draft
+        env:
+          CRM_DIR: ${{ github.workspace }}/crm
+        run: |
+          cp run/$SLUG.mp4 run/$SLUG.jpg crm/public/reels/
+          mkdir -p crm/scripts/reels/3d && cp run/plan.json crm/scripts/reels/3d/$SLUG.json
+          python engine/blender3d/plan3d.py record run
+          cd crm && git config user.name "ZenStax autopilot" && git config user.email "autopilot@zenstaxit.net"
+          git add public/reels/$SLUG.mp4 public/reels/$SLUG.jpg scripts/reels/3d && git commit -q -m "3D Reel: $SLUG"
+          ok=; for i in 1 2 3 4 5; do git pull --rebase -q origin main && git push -q origin HEAD:main && ok=1 && break; sleep $((RANDOM % 15 + 5)); done
+          test -n "$ok"
+          cd .. && python engine/blender3d/schedule3d.py draft run
