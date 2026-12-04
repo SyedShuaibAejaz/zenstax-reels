@@ -122,7 +122,7 @@ Dubai, Sharjah or Ajman), mix one very short sentence with longer ones, use cont
 
 Return JSON: {{"lines": {{beat: text}}, "headlines": {{beat: [line1, line2]}}, "scene_name": "...", "caption": "..."}}"""
     feedback = ""
-    for attempt in range(4):
+    for attempt in range(6):
         out = gemini_text(base + feedback)
         probs = []
         lines, heads = out.get("lines", {}), out.get("headlines", {})
@@ -143,9 +143,12 @@ Return JSON: {{"lines": {{beat: text}}, "headlines": {{beat: [line1, line2]}}, "
             if BANNED.search(" ".join(h)): probs.append(f'headline for "{k}" breaks a rule')
         cap = out.get("caption", "")
         if BANNED.search(re.sub(r"#\w+", "", cap)): probs.append("caption breaks a rule (prices, claims or banned words)")
+        hard = list(probs)
         lint = lint_caption(cap) if cap else "no caption"
         if lint: probs.append("caption failed the caption checks:\n" + lint[-800:])
         if not probs: break
+        # the caption's style score is advisory after two tries (as in the normal autopilot); script rules never are
+        if not hard and cap and attempt >= 1: print("caption style score not met; accepted on attempt", attempt + 1, file=sys.stderr); break
         print("plan attempt", attempt + 1, "problems:", probs, file=sys.stderr)
         feedback = "\n\nYour previous answer had these problems, fix all of them:\n- " + "\n- ".join(probs)
     else:
