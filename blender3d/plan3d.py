@@ -69,12 +69,14 @@ def cmd_plan(d, day):
         used = {x for h in recent for x in ([h.get("assets", {}).get(avoid_key or pool)] if not isinstance(h.get("assets", {}).get(avoid_key or pool), list) else h["assets"][avoid_key or pool])}
         opts.sort(key=lambda o: o in used)
         return opts[0] if k == 1 else opts[:k]
+    tod = rng.choice(["morning", "noon", "golden", "golden", "blue_hour", "night", "night"])
+    day = tod in ("morning", "noon", "golden")
     middle = ["curtains", "climate"]; rng.shuffle(middle)
-    kinds = ["hook", "tap", "lights", *middle, "offer", "end"]
+    kinds = ["hook", "tap", *middle, "offer", "end"] if day else ["hook", "tap", "lights", *middle, "offer", "end"]
     room = {
         "w": round(rng.uniform(6.0, 7.0), 2), "d": round(rng.uniform(5.4, 6.4), 2), "h": round(rng.uniform(2.85, 3.1), 2),
-        "mirror": rng.random() < 0.5, "time": rng.choice(["dusk", "blue_hour", "blue_hour", "night"]), "floor_height": rng.choice([110, 130, 160, 190]),
-        "city_seed": rng.randint(1, 10 ** 6), "city_towers": rng.randint(220, 320), "city_lit": round(rng.uniform(0.86, 0.92), 3),
+        "mirror": rng.random() < 0.5, "time": tod, "sun_az": rng.choice([195, 205, 160, 150]), "floor_height": rng.choice([110, 130, 160, 190]),
+        "city_seed": rng.randint(1, 10 ** 6), "city_towers": rng.randint(220, 320), "city_lit": round(rng.uniform(0.9, 0.95), 3),
         "city_accent": rng.choice([[0.4, 0.85, 1.0], [1.0, 0.7, 0.35], [0.85, 0.85, 1.0]]),
         "light_color": rng.choice([[1.0, 0.72, 0.45], [1.0, 0.78, 0.55], [1.0, 0.82, 0.62]]),
         "wall_tint": rng.choice([[0.86, 0.84, 0.8], [0.9, 0.88, 0.84], [0.82, 0.8, 0.77]]),
@@ -88,10 +90,11 @@ def cmd_plan(d, day):
     room["floor_scale"] = FLOOR_SCALE.get(room["assets"]["floor"], 0.45)
     used_hooks = [h.get("hook_style") for h in recent]
     hook_style = next((h for h in rng.sample(HOOKS, len(HOOKS)) if h not in used_hooks), rng.choice(HOOKS))
-    shows = {"hook": "walking into the dark apartment after work; only the city lights through the window",
+    shows = {"hook": ("walking into the apartment in the hot afternoon sun; light pouring through the big window" if day else
+                      "walking into the dark apartment after work; only the city lights through the window"),
              "tap": "a phone on the coffee table; one tap on a scene button in the home app",
              "lights": "the hidden LED cove, downlights, wall lights and a floor lamp fade up one after another",
-             "curtains": "sheer curtains glide closed across the window on a motorised track",
+             "curtains": ("sheer curtains glide closed and soften the hot sun on a motorised track" if day else "sheer curtains glide closed across the window on a motorised track"),
              "climate": "the wall AC opens its flap and the wall panel shows 22 degrees",
              "offer": "the whole room warm and ready; the offer is a free site visit and a fixed written quote, no obligation",
              "end": "end card with the logo and the call to action"}
@@ -240,6 +243,7 @@ def cmd_assets(d):
     """The Poly Haven ids this plan needs, for: python tools/polyhaven.py fetch <dir> 2k $(python plan3d.py assets <dir>)"""
     a = load(d)["room"]["assets"]; ids = []
     for v in a.values(): ids += v if isinstance(v, list) else [v]
+    ids += ["aerial_asphalt_01", "checkered_pavement_tiles", "aerial_grass_rock", "island_tree_01", "street_lamp_02", "outdoor_table_chair_set_01"]  # the street level
     print(" ".join(dict.fromkeys(ids)))
 
 if __name__ == "__main__":

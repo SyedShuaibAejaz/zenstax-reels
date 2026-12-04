@@ -70,24 +70,26 @@ jobs:
         run: |
           pip install -q bpy==5.3.0
           python engine/tools/polyhaven.py fetch ph 2k $(python engine/blender3d/plan3d.py assets run)
-          ok=
-          for i in 1 2 3 4 5; do
-            if PH_DIR=ph python engine/blender3d/kit_room.py run/plan.json --check; then ok=1; break; fi
-            python engine/blender3d/plan3d.py recam run $i
-          done
-          test -n "$ok"
-          W=360 S=16 PH_DIR=ph python engine/blender3d/kit_room.py run/plan.json --stills run/stills 2>&1 | grep -E "Error|Traceback" || true
-          python - <<'PY'
-          # a still that is almost black or blown out means a broken shot: stop before 20 machines render it
+          cat > qa.py <<'PY'
+          # a still that is almost black, blown out or flat (a lens inside furniture or against a wall) is a broken shot
           import glob, sys, numpy as np
           from PIL import Image
           bad = []
           for f in sorted(glob.glob("run/stills/*.png")):
               a = np.asarray(Image.open(f).convert("L"), dtype=float) / 255
-              floor = 0.008 if ("hook" in f or "tap" in f) else 0.06   # the hook and the tap are dark on purpose
-              if a.mean() < floor or a.mean() > 0.93 or a.std() < 0.01: bad.append((f, round(a.mean(), 3)))
+              dark_ok = "hook" in f or "tap" in f
+              if a.mean() < (0.008 if dark_ok else 0.05) or a.mean() > 0.93 or (not dark_ok and a.std() < 0.035): bad.append((f, round(a.mean(), 3), round(a.std(), 3)))
           print("stills ok" if not bad else f"bad stills: {bad}"); sys.exit(1 if bad else 0)
           PY
+          ok=
+          for i in 1 2 3 4 5 6; do
+            if PH_DIR=ph python engine/blender3d/kit_room.py run/plan.json --check; then
+              rm -rf run/stills; W=320 S=12 PH_DIR=ph python engine/blender3d/kit_room.py run/plan.json --stills run/stills 2>&1 | grep -E "Error|Traceback" || true
+              if python qa.py; then ok=1; break; fi
+            fi
+            python engine/blender3d/plan3d.py recam run $i
+          done
+          test -n "$ok"
       - uses: actions/upload-artifact@v4
         if: steps.day.outputs.go == 'yes'
         with:

@@ -4,7 +4,7 @@ import numpy as np, wave
 D = sys.argv[1]; PLAN = json.load(open(os.path.join(D, "plan.json"))); B = {b["kind"]: b for b in PLAN["beats"]}
 SR, DUR = 48000, PLAN["length"]
 T = lambda k, off=0.0: B[k]["t0"] + off
-CUR = (T("curtains", 0.2), T("curtains", 3.5)); CLI = T("climate"); LIG = T("lights"); TAP = T("tap") + B["tap"].get("press", 1.3)
+CUR = (T("curtains", 0.2), T("curtains", 3.5)); CLI = T("climate"); LIG = T("lights") if "lights" in B else None; TAP = T("tap") + B["tap"].get("press", 1.3)
 OFF = T("offer"); END = T("end")
 n = int(SR * DUR); L = np.zeros(n); R = np.zeros(n); rng = np.random.default_rng(5)
 db = lambda d: 10 ** (d / 20)
@@ -37,7 +37,8 @@ put((np.sin(2 * np.pi * 660 * k) + 0.6 * np.sin(2 * np.pi * 990 * k)) * env(k, 0
 def swell(f, d):
     k = np.arange(int(d * SR)) / SR; e = np.sin(np.pi * np.clip(k / d, 0, 1)) ** 2
     return (np.sin(2 * np.pi * f * k) + 0.4 * np.sin(2 * np.pi * f * 1.5 * k) + 0.25 * np.sin(2 * np.pi * f * 2 * k)) * e
-put(swell(110, 3.0), LIG + 0.1, db(-22)); put(swell(165, 2.6), LIG + 1.3, db(-25), -0.3); put(swell(220, 2.4), LIG + 2.3, db(-27), 0.3)
+if LIG is not None: put(swell(110, 3.0), LIG + 0.1, db(-22)); put(swell(165, 2.6), LIG + 1.3, db(-25), -0.3); put(swell(220, 2.4), LIG + 2.3, db(-27), 0.3)
+LIG = LIG if LIG is not None else T("curtains")  # by day the music opens up at the curtains instead
 # camera lift and the long pull back: the only whooshes (real camera moves)
 def whoosh(d, bright=0.12):
     k = np.arange(int(d * SR)) / SR; sh = np.sin(np.pi * k / d) ** 2

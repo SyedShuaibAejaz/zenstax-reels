@@ -83,6 +83,24 @@ def cyl(name, r, h, loc, mat, rot=(0, 0, 0), verts=64):
 def plane(name, w, h, loc, mat, rot=(0, 0, 0)):
     bpy.ops.mesh.primitive_plane_add(size=1, location=loc, rotation=rot); o = bpy.context.object; o.name = name; o.scale = (w, h, 1)
     bpy.ops.object.transform_apply(location=False, rotation=False, scale=True); o.data.materials.append(mat); return o
+def rounded_slab(name, w, h, d, r, edge, mat, loc=(0, 0, 0), seg=10):
+    """A rounded rectangle (corner radius r) extruded to thickness d, with softened edges: phones, panels, appliance fronts."""
+    import bmesh
+    bm = bmesh.new(); pts = []
+    for cx_, cy_, a0 in ((w / 2 - r, h / 2 - r, 0), (-w / 2 + r, h / 2 - r, 90), (-w / 2 + r, -h / 2 + r, 180), (w / 2 - r, -h / 2 + r, 270)):
+        for k in range(seg + 1):
+            a_ = math.radians(a0 + 90 * k / seg); pts.append(bm.verts.new((cx_ + r * math.cos(a_), cy_ + r * math.sin(a_), -d / 2)))
+    face = bm.faces.new(pts); ext = bmesh.ops.extrude_face_region(bm, geom=[face])
+    for v in [e for e in ext["geom"] if isinstance(e, bmesh.types.BMVert)]: v.co.z += d
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    me = bpy.data.meshes.new(name); bm.to_mesh(me); bm.free(); o = link(bpy.data.objects.new(name, me)); o.location = loc; me.materials.append(mat)
+    if edge > 0:
+        md = o.modifiers.new("edge", "BEVEL"); md.width = edge; md.segments = 4; md.limit_method = "ANGLE"; md.angle_limit = math.radians(40)
+    for f in me.polygons: f.use_smooth = True
+    try: me.set_sharp_from_angle(angle=math.radians(35))
+    except Exception: pass
+    return o
+
 def import_model(name, loc, rot_z=0.0, keep=None, fit=None):
     """Import a Poly Haven glTF under one empty, standing on z=loc.z. keep = which variant of a multi-variant file.
     fit = (max_x, max_y, max_z) metres: scale down (never up) to fit a slot."""
@@ -111,36 +129,57 @@ def import_model(name, loc, rot_z=0.0, keep=None, fit=None):
     g.location = loc; g.rotation_euler.z = rot_z
     return g
 
-# ------------------------------------------------------------------ sky and a 3D city far below
-TOD = P["time"]  # dusk | blue_hour | night
-SKY = {"dusk": [(0.5, (0.17, 0.08, 0.06)), (0.54, (0.09, 0.06, 0.1)), (0.75, (0.012, 0.02, 0.06))],
-       "blue_hour": [(0.5, (0.09, 0.05, 0.05)), (0.54, (0.05, 0.04, 0.08)), (0.75, (0.004, 0.008, 0.03))],
-       "night": [(0.5, (0.04, 0.025, 0.025)), (0.54, (0.015, 0.012, 0.025)), (0.75, (0.001, 0.002, 0.008))]}[TOD]
-world = bpy.data.worlds.new("sky"); sc.world = world; world.use_nodes = True; W = world.node_tree.nodes; WL = world.node_tree.links
-wtc = W.new("ShaderNodeTexCoord"); sep = W.new("ShaderNodeSeparateXYZ"); WL.new(wtc.outputs["Generated"], sep.inputs[0])
-ramp = W.new("ShaderNodeValToRGB"); el = ramp.color_ramp.elements
-el[0].position, el[0].color = SKY[0][0], (*SKY[0][1], 1); el[1].position, el[1].color = SKY[2][0], (*SKY[2][1], 1); m_ = el.new(SKY[1][0]); m_.color = (*SKY[1][1], 1)
-WL.new(sep.outputs["Z"], ramp.inputs["Fac"]); WL.new(ramp.outputs["Color"], W["Background"].inputs["Color"]); W["Background"].inputs["Strength"].default_value = 1.5
-
+# ------------------------------------------------------------------ physically based sky, a real sun, and a 3D city far below
+# Times of day: morning | noon | golden | blue_hour | night. The sun lamp matches the sky's sun, so sunlight really comes
+# through the window: sharp sun patches and window-frame shadows on the floor, soft bounce light everywhere else.
+TOD = P["time"]
+SUN = {"morning": (14, 0.62), "noon": (62, 0.2), "golden": (9.0, 0.85), "blue_hour": (-4.0, 0.0), "night": (-14, 0.0)}[TOD]  # elevation deg, haze
+SUN_AZ = math.radians(P.get("sun_az", 200))  # where the sun sits; ~180-220 puts it beyond the window
 RX, RY0, RY1, RH = P["w"] / 2, -P["d"] / 2 - 0.3, P["d"] / 2 - 0.3 + 0.6, P["h"]
+DAY = SUN[0] > 0
+world = bpy.data.worlds.new("sky"); sc.world = world; world.use_nodes = True; W = world.node_tree.nodes; WL = world.node_tree.links
+sky = W.new("ShaderNodeTexSky"); sky.sky_type = "MULTIPLE_SCATTERING"; sky.sun_disc = False
+sky.sun_elevation = math.radians(max(SUN[0], -6.0)); sky.sun_rotation = SUN_AZ; sky.altitude = float(P["floor_height"]); sky.air_density = 1.0
+sky.aerosol_density = 1.0 + 2.5 * SUN[1]; sky.ozone_density = 1.0
+WL.new(sky.outputs["Color"], W["Background"].inputs["Color"])
+SKY_STRENGTH = {"morning": 0.22, "noon": 0.2, "golden": 0.3, "blue_hour": 1.4, "night": 0.0}[TOD]
+W["Background"].inputs["Strength"].default_value = SKY_STRENGTH
+if TOD == "night":  # moonless city night: a deep blue-black sky lifted by the city's own glow near the horizon
+    W.remove(sky); tc = W.new("ShaderNodeTexCoord"); sp = W.new("ShaderNodeSeparateXYZ"); WL.new(tc.outputs["Generated"], sp.inputs[0])
+    rp = W.new("ShaderNodeValToRGB"); e0, e1 = rp.color_ramp.elements; e0.position, e0.color = 0.5, (0.035, 0.026, 0.03, 1); e1.position, e1.color = 0.7, (0.002, 0.003, 0.009, 1)
+    WL.new(sp.outputs["Z"], rp.inputs["Fac"]); WL.new(rp.outputs["Color"], W["Background"].inputs["Color"]); W["Background"].inputs["Strength"].default_value = 1.0
+if DAY:
+    sun = bpy.data.lights.new("sun", "SUN"); sun.angle = math.radians(0.53); sun.energy = {"morning": 3.2, "noon": 4.2, "golden": 2.4}[TOD]
+    sun.color = {"morning": (1.0, 0.92, 0.82), "noon": (1.0, 0.97, 0.93), "golden": (1.0, 0.72, 0.45)}[TOD]
+    so = link(bpy.data.objects.new("sun", sun)); el = math.radians(SUN[0])
+    d = Vector((math.sin(SUN_AZ) * math.cos(el), math.cos(SUN_AZ) * math.cos(el), math.sin(el)))  # towards the sun
+    d = Vector((-d.x, abs(d.y), d.z)) if P.get("sun_through_window", True) else d
+    so.rotation_euler = (-d).to_track_quat("-Z", "Y").to_euler()
+sc.view_settings.exposure = {"morning": 0.1, "noon": -0.2, "golden": 0.3, "blue_hour": 0.0, "night": 0.0}[TOD]
+
 crnd = random.Random(P["city_seed"]); CITY_Z = -P["floor_height"]
-tow_m, N, L, p = new_mat("tower"); p.inputs["Base Color"].default_value = (0.012, 0.014, 0.02, 1); p.inputs["Roughness"].default_value = 0.25; p.inputs["Metallic"].default_value = 0.6
-oc = N.new("ShaderNodeTexCoord"); oi = N.new("ShaderNodeObjectInfo"); vmap = N.new("ShaderNodeMapping"); L.new(oc.outputs["Object"], vmap.inputs["Vector"])
-sx_ = N.new("ShaderNodeSeparateXYZ"); L.new(vmap.outputs["Vector"], sx_.inputs[0]); ad = N.new("ShaderNodeMath"); ad.operation = "ADD"
-L.new(sx_.outputs["X"], ad.inputs[0]); L.new(sx_.outputs["Y"], ad.inputs[1]); cx = N.new("ShaderNodeCombineXYZ"); L.new(ad.outputs[0], cx.inputs["X"]); L.new(sx_.outputs["Z"], cx.inputs["Y"])
-br = N.new("ShaderNodeTexBrick"); br.inputs["Scale"].default_value = 1.0; br.inputs["Mortar Size"].default_value = 0.5; br.inputs["Brick Width"].default_value = 1.7; br.inputs["Row Height"].default_value = 3.5
+# towers: glass curtain walls with mullions; reflections by day, a random share of lit windows by night
+tow_m, N, L, p = new_mat("tower")
+oc = N.new("ShaderNodeTexCoord"); oi = N.new("ShaderNodeObjectInfo"); sx_ = N.new("ShaderNodeSeparateXYZ"); L.new(oc.outputs["Object"], sx_.inputs[0])
+ad = N.new("ShaderNodeMath"); ad.operation = "ADD"; L.new(sx_.outputs["X"], ad.inputs[0]); L.new(sx_.outputs["Y"], ad.inputs[1])
+cx = N.new("ShaderNodeCombineXYZ"); L.new(ad.outputs[0], cx.inputs["X"]); L.new(sx_.outputs["Z"], cx.inputs["Y"])
+br = N.new("ShaderNodeTexBrick"); br.inputs["Scale"].default_value = 1.0; br.inputs["Mortar Size"].default_value = 0.12; br.inputs["Brick Width"].default_value = 1.6; br.inputs["Row Height"].default_value = 3.6
 br.offset = 0.0; br.squash = 1.0; br.inputs["Color1"].default_value = (0, 0, 0, 1); br.inputs["Color2"].default_value = (1, 1, 1, 1); br.inputs["Bias"].default_value = 0.0
-L.new(cx.outputs[0], br.inputs["Vector"]); bw = N.new("ShaderNodeRGBToBW"); L.new(br.outputs["Color"], bw.inputs[0])
-nz = N.new("ShaderNodeTexNoise"); nz.inputs["Scale"].default_value = 0.04; L.new(vmap.outputs["Vector"], nz.inputs["Vector"])
-nm2 = N.new("ShaderNodeMath"); nm2.operation = "MULTIPLY"; nm2.inputs[1].default_value = 0.25; L.new(nz.outputs["Fac"], nm2.inputs[0])
-nmix = N.new("ShaderNodeMath"); nmix.operation = "ADD"; L.new(bw.outputs[0], nmix.inputs[0]); L.new(nm2.outputs[0], nmix.inputs[1])
-lit = N.new("ShaderNodeMath"); lit.operation = "GREATER_THAN"; lit.inputs[1].default_value = P["city_lit"]; L.new(nmix.outputs[0], lit.inputs[0])
+L.new(cx.outputs[0], br.inputs["Vector"])
+tint = N.new("ShaderNodeValToRGB"); te = tint.color_ramp.elements; te[0].color = (0.05, 0.08, 0.1, 1); te[1].color = (0.32, 0.3, 0.27, 1); mid = te.new(0.55); mid.color = (0.1, 0.14, 0.16, 1)
+L.new(oi.outputs["Random"], tint.inputs["Fac"])
+frame_c = N.new("ShaderNodeMix"); frame_c.data_type = "RGBA"; L.new(br.outputs["Fac"], frame_c.inputs[0]); L.new(tint.outputs["Color"], frame_c.inputs[6]); frame_c.inputs[7].default_value = (0.42, 0.42, 0.4, 1)
+L.new(frame_c.outputs[2], p.inputs["Base Color"])
+met = N.new("ShaderNodeMath"); met.operation = "SUBTRACT"; met.inputs[0].default_value = 0.9; L.new(br.outputs["Fac"], met.inputs[1]); L.new(met.outputs[0], p.inputs["Metallic"])
+rough = N.new("ShaderNodeMapRange"); L.new(br.outputs["Fac"], rough.inputs["Value"]); rough.inputs["To Min"].default_value = 0.06; rough.inputs["To Max"].default_value = 0.55; L.new(rough.outputs["Result"], p.inputs["Roughness"])
+bw = N.new("ShaderNodeRGBToBW"); L.new(br.outputs["Color"], bw.inputs[0])
+lit = N.new("ShaderNodeMath"); lit.operation = "GREATER_THAN"; lit.inputs[1].default_value = P["city_lit"] - (0.0 if not DAY else 2.0); L.new(bw.outputs[0], lit.inputs[0])
 inv = N.new("ShaderNodeMath"); inv.operation = "SUBTRACT"; inv.inputs[0].default_value = 1.0; L.new(br.outputs["Fac"], inv.inputs[1])
 mask = N.new("ShaderNodeMath"); mask.operation = "MULTIPLY"; L.new(inv.outputs[0], mask.inputs[0]); L.new(lit.outputs[0], mask.inputs[1])
-hue = N.new("ShaderNodeValToRGB"); he = hue.color_ramp.elements; he[0].color = (1.0, 0.72, 0.42, 1); he[1].color = (0.75, 0.88, 1.0, 1); L.new(oi.outputs["Random"], hue.inputs["Fac"]); L.new(hue.outputs["Color"], p.inputs["Emission Color"])
-vary = N.new("ShaderNodeMath"); vary.operation = "MULTIPLY_ADD"; L.new(bw.outputs[0], vary.inputs[0]); vary.inputs[1].default_value = 1.6; vary.inputs[2].default_value = 0.25
-es0 = N.new("ShaderNodeMath"); es0.operation = "MULTIPLY"; L.new(mask.outputs[0], es0.inputs[0]); L.new(vary.outputs[0], es0.inputs[1])
-es = N.new("ShaderNodeMath"); es.operation = "MULTIPLY"; es.inputs[1].default_value = 1.6; L.new(es0.outputs[0], es.inputs[0]); L.new(es.outputs[0], p.inputs["Emission Strength"])
+hue = N.new("ShaderNodeValToRGB"); he = hue.color_ramp.elements; he[0].color = (1.0, 0.74, 0.46, 1); he[1].color = (0.82, 0.9, 1.0, 1); L.new(oi.outputs["Random"], hue.inputs["Fac"]); L.new(hue.outputs["Color"], p.inputs["Emission Color"])
+vary = N.new("ShaderNodeMath"); vary.operation = "MULTIPLY_ADD"; L.new(bw.outputs[0], vary.inputs[0]); vary.inputs[1].default_value = 2.0; vary.inputs[2].default_value = 0.3
+es = N.new("ShaderNodeMath"); es.operation = "MULTIPLY"; L.new(mask.outputs[0], es.inputs[0]); L.new(vary.outputs[0], es.inputs[1])
+es2 = N.new("ShaderNodeMath"); es2.operation = "MULTIPLY"; es2.inputs[1].default_value = {"blue_hour": 1.4, "night": 1.6}.get(TOD, 0.0); L.new(es.outputs[0], es2.inputs[0]); L.new(es2.outputs[0], p.inputs["Emission Strength"])
 def add_haze(N, L, p, col, k, gain):
     cdn = N.new("ShaderNodeCameraData"); dv = N.new("ShaderNodeMath"); dv.operation = "DIVIDE"; dv.inputs[1].default_value = -k
     L.new(cdn.outputs["View Distance"], dv.inputs[0]); ex = N.new("ShaderNodeMath"); ex.operation = "EXPONENT"; L.new(dv.outputs[0], ex.inputs[0])
@@ -148,23 +187,185 @@ def add_haze(N, L, p, col, k, gain):
     he = N.new("ShaderNodeEmission"); he.inputs["Color"].default_value = (*col, 1); g = N.new("ShaderNodeMath"); g.operation = "MULTIPLY"; g.inputs[1].default_value = gain
     L.new(om.outputs[0], g.inputs[0]); L.new(g.outputs[0], he.inputs["Strength"])
     fade = N.new("ShaderNodeMixShader"); L.new(om.outputs[0], fade.inputs[0]); L.new(p.outputs[0], fade.inputs[1]); L.new(he.outputs[0], fade.inputs[2]); L.new(fade.outputs[0], N["Material Output"].inputs["Surface"])
-HAZE = {"dusk": (0.3, 0.16, 0.12), "blue_hour": (0.16, 0.11, 0.12), "night": (0.08, 0.06, 0.07)}[TOD]
-add_haze(N, L, p, HAZE, 1300.0, 0.7)
-accent_m, _ = emitter("tower_accent", tuple(P["city_accent"]), 25.0)
-for i in range(P["city_towers"]):
-    ang = math.radians(crnd.uniform(-78, 78)); r = crnd.uniform(480, 2600)
-    if abs(ang) < math.radians(22) and r < 650: r += 500
-    x, y = math.sin(ang) * r, RY1 + math.cos(ang) * r
-    h = crnd.choice([crnd.uniform(30, 120)] * 6 + [crnd.uniform(120, 260)] * 3 + [crnd.uniform(260, 400)])
-    w, d = crnd.uniform(18, 55), crnd.uniform(18, 55)
-    box(f"tw{i}", (w, d, h), (x, y, CITY_Z + h / 2), tow_m)
-    if crnd.random() < 0.12: box(f"twa{i}", (0.8, 0.8, h * 0.9), (x + w / 2, y - d / 2, CITY_Z + h * 0.45), accent_m)
-gnd_m, N, L, p = new_mat("streets"); p.inputs["Base Color"].default_value = (0.01, 0.01, 0.012, 1)
-vc = N.new("ShaderNodeTexCoord"); vo = N.new("ShaderNodeTexVoronoi"); vo.inputs["Scale"].default_value = 0.012; vo.feature = "DISTANCE_TO_EDGE"
-L.new(vc.outputs["Object"], vo.inputs["Vector"]); st = N.new("ShaderNodeMath"); st.operation = "LESS_THAN"; st.inputs[1].default_value = 0.0018; L.new(vo.outputs["Distance"], st.inputs[0])
-p.inputs["Emission Color"].default_value = (1.0, 0.6, 0.3, 1); sm = N.new("ShaderNodeMath"); sm.operation = "MULTIPLY"; sm.inputs[1].default_value = 2.0
-L.new(st.outputs[0], sm.inputs[0]); L.new(sm.outputs[0], p.inputs["Emission Strength"]); add_haze(N, L, p, HAZE, 900.0, 0.5)
-plane("streets", 4000, 4000, (0, 1500, CITY_Z), gnd_m)
+HAZE = {"morning": ((0.75, 0.78, 0.82), 2600.0, 1.4), "noon": ((0.82, 0.84, 0.86), 2200.0, 1.7), "golden": ((0.95, 0.66, 0.42), 2000.0, 1.3),
+        "blue_hour": ((0.16, 0.12, 0.16), 1500.0, 0.6), "night": ((0.07, 0.05, 0.06), 1300.0, 0.45)}[TOD]
+# roofs are concrete, not curtain wall: any upward-facing face switches to a matte grey roof finish
+geo = N.new("ShaderNodeNewGeometry"); gsep = N.new("ShaderNodeSeparateXYZ"); L.new(geo.outputs["Normal"], gsep.inputs[0])
+up = N.new("ShaderNodeMath"); up.operation = "GREATER_THAN"; up.inputs[1].default_value = 0.6; L.new(gsep.outputs["Z"], up.inputs[0])
+roof = N.new("ShaderNodeBsdfPrincipled"); roof.inputs["Base Color"].default_value = (0.42, 0.4, 0.37, 1); roof.inputs["Roughness"].default_value = 0.85
+rmix = N.new("ShaderNodeMixShader"); L.new(up.outputs[0], rmix.inputs[0]); L.new(p.outputs[0], rmix.inputs[1]); L.new(roof.outputs[0], rmix.inputs[2])
+L.new(rmix.outputs[0], N["Material Output"].inputs["Surface"]); p = rmix  # the haze wraps the mix
+add_haze(N, L, p, *HAZE)
+accent_m, _ = emitter("tower_accent", tuple(P["city_accent"]), 0.0 if DAY else 20.0)
+def tower(i, x, y, w, d, h):
+    """A tower with setbacks: two or three stacked volumes, sometimes a slim crown."""
+    tiers = crnd.choice([1, 2, 2, 3]); z = CITY_Z; hh = h; grp = crnd.randint(0, 7)  # eight meshes, so towers keep different tints
+    for k in range(tiers):
+        th = hh * (0.55 if k < tiers - 1 else 1.0); BATCH.add(tow_m, (w, d, th), (x, y, z + th / 2), grp); z += th; hh -= th; w *= 0.78; d *= 0.78
+        if hh <= 1: break
+    if h > 220 and crnd.random() < 0.5: BATCH.add(tow_m, (w * 0.25, d * 0.25, h * 0.12), (x, y, z + h * 0.06), grp)
+    if not DAY and crnd.random() < 0.12: BATCH.add(accent_m, (0.8, 0.8, h * 0.85), (x + w / 2, y - d / 2, CITY_Z + h * 0.43))
+SUN_DIR = math.atan2(math.sin(SUN_AZ), abs(math.cos(SUN_AZ)))  # horizontal angle of the sun seen from the window
+
+# ---- the street grid: blocks, roads with lane markings, raised pavements, traffic, palms, lamps, cafes, rooftops
+BLOCK, ROAD = 120.0, 22.0; GZ = CITY_Z
+class Batch:
+    """Collects plain boxes per material and builds one mesh each: far faster than one object per box."""
+    def __init__(self): self.d = {}
+    def add(self, mat, size, loc, group=0):
+        v, f = self.d.setdefault((mat.name, group), (mat, [], []))[1:]
+        sx, sy, sz = size[0] / 2, size[1] / 2, size[2] / 2; x, y, z = loc; n = len(v)
+        v += [(x - sx, y - sy, z - sz), (x + sx, y - sy, z - sz), (x + sx, y + sy, z - sz), (x - sx, y + sy, z - sz),
+              (x - sx, y - sy, z + sz), (x + sx, y - sy, z + sz), (x + sx, y + sy, z + sz), (x - sx, y + sy, z + sz)]
+        f += [(n, n + 3, n + 2, n + 1), (n + 4, n + 5, n + 6, n + 7), (n, n + 1, n + 5, n + 4), (n + 1, n + 2, n + 6, n + 5), (n + 2, n + 3, n + 7, n + 6), (n + 3, n, n + 4, n + 7)]
+    def build(self):
+        for (name, grp), (mat, v, f) in self.d.items():
+            me = bpy.data.meshes.new(f"city_{name}_{grp}"); me.from_pydata(v, [], f); me.validate(); me.materials.append(mat)
+            me.uv_layers.new(); link(bpy.data.objects.new(f"city_{name}_{grp}", me))
+BATCH = Batch()
+def inst(src, loc, rot_z=0.0, scale=1.0):
+    """A linked duplicate of a template (shares its mesh: thousands cost almost nothing)."""
+    o = src.copy(); link(o); o.location = loc; o.rotation_euler = (0, 0, rot_z); o.scale = (scale,) * 3; return o
+def template(name, parts):
+    """Join (size, loc, mat) boxes into one mesh object kept off-scene, to instance."""
+    objs = [box(f"{name}_{i}", sz, lc, m, bevel=bv) for i, (sz, lc, m, bv) in enumerate(parts)]
+    bpy.ops.object.select_all(action="DESELECT")
+    for o in objs:
+        for md in list(o.modifiers): bpy.context.view_layer.objects.active = o; bpy.ops.object.modifier_apply(modifier=md.name)
+        o.select_set(True)
+    bpy.context.view_layer.objects.active = objs[0]; bpy.ops.object.join(); t = bpy.context.object; t.name = name
+    sc.collection.objects.unlink(t); return t
+def ph_template(name, fit):
+    g = import_model(name, (0, 0, -5000), fit=fit)
+    if not g: return None
+    bpy.context.view_layer.update(); meshes = [o for o in g.children_recursive if o.type == "MESH"]
+    bpy.ops.object.select_all(action="DESELECT")
+    for o in meshes: o.select_set(True)
+    bpy.context.view_layer.objects.active = meshes[0]; bpy.ops.object.parent_clear(type="CLEAR_KEEP_TRANSFORM"); bpy.ops.object.join(); t = bpy.context.object
+    bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
+    vs = [v.co for v in t.data.vertices]; mn = min(v.z for v in vs); cx_ = (min(v.x for v in vs) + max(v.x for v in vs)) / 2; cy_ = (min(v.y for v in vs) + max(v.y for v in vs)) / 2
+    t.data.transform(__import__("mathutils").Matrix.Translation((-cx_, -cy_, -mn))); t.location = (0, 0, 0); sc.collection.objects.unlink(t)
+    bpy.data.objects.remove(g); return t
+asphalt = pbr("asphalt", "aerial_asphalt_01", scale=0.05, tint=(0.2, 0.2, 0.2), tint_mix=0.35, rough_mul=1.8) if glob.glob(os.path.join(PH, "models", "aerial_asphalt_01", "textures", "*")) else simple("asphalt", (0.06, 0.06, 0.065), 0.85)
+an = asphalt.node_tree.nodes; ap = an["Principled BSDF"]; al = asphalt.node_tree.links
+# dashed centre lines and solid edge lines, drawn in the shader along the grid
+atc = an.new("ShaderNodeTexCoord"); asx = an.new("ShaderNodeSeparateXYZ"); al.new(atc.outputs["Object"], asx.inputs[0])
+def grid_line(coord, along, half_w, dash):
+    m1 = an.new("ShaderNodeMath"); m1.operation = "WRAP"; m1.inputs[1].default_value = -BLOCK / 2; m1.inputs[2].default_value = BLOCK / 2; al.new(coord, m1.inputs[0])
+    ab = an.new("ShaderNodeMath"); ab.operation = "ABSOLUTE"; al.new(m1.outputs[0], ab.inputs[0])
+    lt = an.new("ShaderNodeMath"); lt.operation = "LESS_THAN"; lt.inputs[1].default_value = half_w; al.new(ab.outputs[0], lt.inputs[0])
+    if not dash: return lt.outputs[0]
+    pm = an.new("ShaderNodeMath"); pm.operation = "PINGPONG"; pm.inputs[1].default_value = 3.0; al.new(along, pm.inputs[0])
+    dg = an.new("ShaderNodeMath"); dg.operation = "GREATER_THAN"; dg.inputs[1].default_value = 1.4; al.new(pm.outputs[0], dg.inputs[0])
+    mu = an.new("ShaderNodeMath"); mu.operation = "MULTIPLY"; al.new(lt.outputs[0], mu.inputs[0]); al.new(dg.outputs[0], mu.inputs[1]); return mu.outputs[0]
+lx = grid_line(asx.outputs["X"], asx.outputs["Y"], 0.12, True); ly = grid_line(asx.outputs["Y"], asx.outputs["X"], 0.12, True)
+mk = an.new("ShaderNodeMath"); mk.operation = "MAXIMUM"; al.new(lx, mk.inputs[0]); al.new(ly, mk.inputs[1])
+base_link = ap.inputs["Base Color"].links[0].from_socket if ap.inputs["Base Color"].links else None
+lm = an.new("ShaderNodeMix"); lm.data_type = "RGBA"; al.new(mk.outputs[0], lm.inputs[0]); lm.inputs[7].default_value = (0.85, 0.85, 0.8, 1)
+if base_link: al.new(base_link, lm.inputs[6])
+else: lm.inputs[6].default_value = (0.06, 0.06, 0.065, 1)
+al.new(lm.outputs[2], ap.inputs["Base Color"])
+road_plane = plane("roads", 6000, 6000, (0, 2000, GZ), asphalt)
+pave = pbr("pavement", "checkered_pavement_tiles", scale=0.25, tint=(0.78, 0.74, 0.68), tint_mix=0.3) if glob.glob(os.path.join(PH, "models", "checkered_pavement_tiles", "textures", "*")) else simple("pavement", (0.55, 0.52, 0.48), 0.8)
+grass = pbr("grass", "aerial_grass_rock", scale=0.03) if glob.glob(os.path.join(PH, "models", "aerial_grass_rock", "textures", "*")) else simple("grass", (0.12, 0.2, 0.08), 0.9)
+curb_m = simple("curb", (0.62, 0.6, 0.56), 0.7)
+paint = lambda c: simple(f"car_{c}", c, 0.25, 0.6, Coat_Weight=1.0)
+car_cols = [(0.85, 0.85, 0.84), (0.85, 0.85, 0.84), (0.72, 0.73, 0.74), (0.04, 0.04, 0.045), (0.04, 0.04, 0.045), (0.25, 0.26, 0.28), (0.45, 0.05, 0.05), (0.08, 0.12, 0.25), (0.9, 0.75, 0.2)]
+glass_c = simple("car_glass", (0.01, 0.012, 0.015), 0.05, Coat_Weight=1.0)
+head_m, _ = emitter("headlight", (1.0, 0.95, 0.85), 0.0 if DAY else 30.0); tail_m, _ = emitter("taillight", (1.0, 0.05, 0.03), 0.4 if DAY else 12.0)
+cars = [template(f"car{k}", [((4.6, 1.85, 0.75), (0, 0, 0.55), paint(c), 0.12), ((2.4, 1.65, 0.6), (-0.2, 0, 1.15), glass_c, 0.15),
+                             ((0.08, 1.4, 0.12), (2.31, 0, 0.75), head_m, 0.0), ((0.08, 1.5, 0.12), (-2.31, 0, 0.78), tail_m, 0.0)]) for k, c in enumerate(car_cols)]
+trunk_m = simple("palm_trunk", (0.33, 0.27, 0.2), 0.9); frond_m = simple("palm_frond", (0.12, 0.2, 0.06), 0.6, Subsurface_Weight=0.1)
+def palm():
+    """A date palm: a slightly leaning ringed trunk and a crown of drooping fronds."""
+    parts = [((0.45, 0.45, 9.0), (0, 0, 4.5), trunk_m, 0.08)]
+    t = template("palm_trunk_t", parts); fr = []
+    for k in range(12):
+        a_ = k * math.tau / 12; bpy.ops.mesh.primitive_plane_add(size=1); o = bpy.context.object; o.scale = (3.6, 0.7, 1); bpy.ops.object.transform_apply(scale=True)
+        o.data.materials.append(frond_m); bd = o.modifiers.new("bend", "SIMPLE_DEFORM"); bd.deform_method = "BEND"; bd.angle = math.radians(-70); bd.deform_axis = "Y"
+        bpy.context.view_layer.objects.active = o; bpy.ops.object.modifier_apply(modifier="bend")
+        o.location = (math.cos(a_) * 1.7, math.sin(a_) * 1.7, 9.0); o.rotation_euler = (0, math.radians(15), a_); fr.append(o)
+    sc.collection.objects.link(t); bpy.ops.object.select_all(action="DESELECT")
+    for o in fr + [t]: o.select_set(True)
+    bpy.context.view_layer.objects.active = t; bpy.ops.object.join(); sc.collection.objects.unlink(t); return t
+PALM = palm()
+TREE = ph_template("island_tree_01", (9, 9, 9)) or PALM
+LAMP_POST = ph_template("street_lamp_02", (2, 2, 9))
+CAFE = ph_template("outdoor_table_chair_set_01", (2.2, 2.2, 1.2))
+lamp_glow, _ = emitter("lamp_glow", (1.0, 0.75, 0.45), 0.0 if DAY else 40.0)
+umb_cols = [simple(f"umb{k}", c, 0.8) for k, c in enumerate([(0.9, 0.86, 0.78), (0.7, 0.32, 0.2), (0.15, 0.28, 0.25), (0.88, 0.88, 0.88)])]
+def umbrella(m):
+    bpy.ops.mesh.primitive_cone_add(vertices=24, radius1=1.6, radius2=0.05, depth=0.5, location=(0, 0, 2.4)); c = bpy.context.object; c.data.materials.append(m)
+    bpy.ops.mesh.primitive_cylinder_add(vertices=8, radius=0.03, depth=2.4, location=(0, 0, 1.2)); pole = bpy.context.object; pole.data.materials.append(black_pole)
+    bpy.ops.object.select_all(action="DESELECT"); c.select_set(True); pole.select_set(True); bpy.context.view_layer.objects.active = c; bpy.ops.object.join(); o = bpy.context.object
+    sc.collection.objects.unlink(o); return o
+black_pole = simple("pole", (0.03, 0.03, 0.03), 0.5, 0.8)
+UMB = [umbrella(m) for m in umb_cols]
+pool_m = simple("pool", (0.02, 0.35, 0.45), 0.02, Transmission_Weight=0.4, Coat_Weight=1.0)
+ac_m = simple("roof_ac", (0.75, 0.75, 0.74), 0.5); tank_m = simple("tank", (0.85, 0.85, 0.85), 0.4)
+AC_UNIT = template("roof_ac_t", [((1.6, 1.0, 1.0), (0, 0, 0.5), ac_m, 0.05)])
+TANK = template("tank_t", [((1.4, 1.4, 1.8), (0, 0, 0.9), tank_m, 0.3)])
+
+def block_kind(cx, cy):
+    r = math.hypot(cx, cy - RY1); ang = math.atan2(cx, cy - RY1)
+    if abs(ang) < math.radians(20) and r < 650: return "low" if crnd.random() < 0.75 else "park"
+    return crnd.choices(["tower", "tower", "low", "low", "park"], k=1)[0]
+n_blocks = 0
+R = 1700.0
+for i in range(-15, 16):
+    for j in range(-1, 16):
+        cx, cy = i * BLOCK, RY1 + 60 + j * BLOCK + BLOCK / 2
+        r = math.hypot(cx, cy - RY1); ang = math.atan2(cx, cy - RY1)
+        if r > R or r < 70 or abs(ang) > math.radians(88): continue
+        inner = BLOCK - ROAD; kind = block_kind(cx, cy); n_blocks += 1
+        BATCH.add(grass if kind == "park" else pave, (inner, inner, 0.2), (cx, cy, GZ + 0.1))
+        for sx, sy, w_, d_ in ((0, inner / 2, inner, 0.3), (0, -inner / 2, inner, 0.3), (inner / 2, 0, 0.3, inner), (-inner / 2, 0, 0.3, inner)):
+            BATCH.add(curb_m, (w_, d_, 0.25), (cx + sx, cy + sy, GZ + 0.12))
+        near = r < 900
+        # palms along the pavement edge, street lamps between them
+        if near:
+            for k in range(-4, 5):
+                o = k * inner / 9
+                for (px, py) in ((cx + o, cy - inner / 2 + 2.0), (cx - inner / 2 + 2.0, cy + o)):
+                    if kind != "park" and crnd.random() < 0.8: inst(PALM, (px, py, GZ + 0.2), crnd.uniform(0, 6.28), crnd.uniform(0.8, 1.15))
+                if LAMP_POST and k % 2 == 0:
+                    inst(LAMP_POST, (cx + o + 4, cy - inner / 2 + 0.8, GZ + 0.2), 0.0)
+                    if not DAY: BATCH.add(lamp_glow, (0.5, 0.5, 0.15), (cx + o + 4, cy - inner / 2 + 0.8, GZ + 8.4))
+        if kind == "park":
+            for _ in range(14 if near else 6): inst(TREE, (cx + crnd.uniform(-inner / 2.5, inner / 2.5), cy + crnd.uniform(-inner / 2.5, inner / 2.5), GZ + 0.2), crnd.uniform(0, 6.28), crnd.uniform(0.8, 1.3))
+            BATCH.add(pave, (inner * 0.9, 3.0, 0.05), (cx, cy, GZ + 0.22)); BATCH.add(pave, (3.0, inner * 0.9, 0.05), (cx, cy, GZ + 0.22))
+        elif kind == "tower":
+            h = crnd.choice([crnd.uniform(60, 140)] * 5 + [crnd.uniform(140, 280)] * 3 + [crnd.uniform(280, 430)])
+            if DAY and abs(ang - SUN_DIR) < math.radians(14):
+                h = min(h, P["floor_height"] + r * math.tan(math.radians(SUN[0] - 2.0)) - 5)
+            BATCH.add(tow_m, (inner * 0.85, inner * 0.85, 14), (cx, cy, GZ + 7.2))
+            if h > 25: tower(f"{i}_{j}", cx + crnd.uniform(-8, 8), cy + crnd.uniform(-8, 8), crnd.uniform(26, 50), crnd.uniform(26, 50), h)
+        else:  # low-rise: two to four buildings, cafes at street level, life on the roofs
+            for b_ in range(crnd.randint(2, 4)):
+                bw, bd, bh = crnd.uniform(25, 45), crnd.uniform(25, 45), crnd.uniform(10, 32)
+                bx, by = cx + crnd.uniform(-inner / 2 + bw / 2 + 4, inner / 2 - bw / 2 - 4), cy + crnd.uniform(-inner / 2 + bd / 2 + 4, inner / 2 - bd / 2 - 4)
+                BATCH.add(tow_m, (bw, bd, bh), (bx, by, GZ + bh / 2), crnd.randint(0, 7))
+                top = GZ + bh
+                for _ in range(crnd.randint(2, 5)): inst(AC_UNIT, (bx + crnd.uniform(-bw / 3, bw / 3), by + crnd.uniform(-bd / 3, bd / 3), top), crnd.choice([0, 1.57]))
+                if crnd.random() < 0.5: inst(TANK, (bx + crnd.uniform(-bw / 3, bw / 3), by + crnd.uniform(-bd / 3, bd / 3), top))
+                if crnd.random() < 0.25: BATCH.add(pool_m, (bw * 0.5, bd * 0.3, 0.1), (bx, by, top + 0.06))
+            if near and crnd.random() < 0.7:  # a cafe terrace on the pavement
+                side = crnd.choice([-1, 1])
+                for k in range(crnd.randint(3, 6)):
+                    ux, uy = cx + (k - 2.5) * 4.5, cy + side * (inner / 2 - 5)
+                    inst(crnd.choice(UMB), (ux, uy, GZ + 0.2))
+                    if CAFE: inst(CAFE, (ux, uy, GZ + 0.2), crnd.uniform(0, 6.28))
+# traffic: cars in both lanes of every road segment near enough to read
+for i in range(-15, 16):
+    for j in range(-1, 16):
+        for (x0, y0, horiz) in ((i * BLOCK + BLOCK / 2, RY1 + 60 + j * BLOCK + BLOCK / 2, False), (i * BLOCK, RY1 + 60 + j * BLOCK, True)):
+            r = math.hypot(x0, y0 - RY1)
+            if r > 1100 or r < 60 or abs(math.atan2(x0, y0 - RY1)) > math.radians(88): continue
+            for k in range(crnd.randint(2, 7)):
+                lane = crnd.choice([-1, 1]); off = crnd.uniform(-BLOCK / 2 + 14, BLOCK / 2 - 14); car = crnd.choice(cars)
+                if horiz: inst(car, (x0 + off, y0 + lane * 3.2, GZ + 0.02), 0 if lane > 0 else math.pi)
+                else: inst(car, (x0 + lane * 3.2, y0 + off, GZ + 0.02), math.pi / 2 if lane > 0 else -math.pi / 2)
+BATCH.build(); print("city blocks", n_blocks, flush=True)
 
 # ------------------------------------------------------------------ the room
 A = P["assets"]
@@ -189,14 +390,16 @@ plane("glass", GX1 - GX0, GZ1, (0, RY1 + 0.01, GZ1 / 2), gm, rot=(math.pi / 2, 0
 # bulkhead and hidden LED cove
 WARM = tuple(P["light_color"]); bulk_m = simple("bulkhead", (0.84, 0.82, 0.79), 0.85); cove_m, cove_e = emitter("cove_led", WARM)
 box("bulk_b", (2 * RX, 0.45, 0.22), (0, RY0 + 0.225, RH - 0.11), bulk_m)
-s0 = box("cove_b", (2 * RX - 0.9, 0.02, 0.02), (0, RY0 + 0.47, RH - 0.215), cove_m); s0.visible_camera = False
+s0 = box("cove_b", (2 * RX - 0.9, 0.02, 0.02), (0, RY0 + 0.47, RH - 0.215), cove_m); s0.visible_camera = False; s0.visible_glossy = False
 for sx in (-1, 1):
     box(f"bulk_{sx}", (0.45, RY1 - RY0, 0.22), (sx * (RX - 0.225), (RY0 + RY1) / 2, RH - 0.11), bulk_m)
-    s1 = box(f"cove_{sx}", (0.02, RY1 - RY0 - 0.6, 0.02), (sx * (RX - 0.47), (RY0 + RY1) / 2, RH - 0.215), cove_m); s1.visible_camera = False
+    s1 = box(f"cove_{sx}", (0.02, RY1 - RY0 - 0.6, 0.02), (sx * (RX - 0.47), (RY0 + RY1) / 2, RH - 0.215), cove_m); s1.visible_camera = False; s1.visible_glossy = False
 dl_m, dl_e = emitter("downlight", WARM); downs = []
+trim_m = simple("dl_trim", (0.9, 0.9, 0.88), 0.35); refl_m = simple("dl_reflector", (0.6, 0.58, 0.55), 0.25, 1.0)
 for y in [RY0 + 0.9 + i * (RY1 - RY0 - 1.6) / 3 for i in range(4)]:
     for sx in (-1, 1):
-        cyl(f"dl{sx}{y:.2f}", 0.035, 0.005, (sx * (RX - 0.225), y, RH - 0.222), dl_m)
+        cyl(f"dlt{sx}{y:.2f}", 0.048, 0.006, (sx * (RX - 0.225), y, RH - 0.219), trim_m); cyl(f"dlr{sx}{y:.2f}", 0.038, 0.008, (sx * (RX - 0.225), y, RH - 0.216), refl_m)
+        cyl(f"dl{sx}{y:.2f}", 0.026, 0.003, (sx * (RX - 0.225), y, RH - 0.212), dl_m)
         l = bpy.data.lights.new("dl", "SPOT"); l.spot_size = math.radians(70); l.spot_blend = 0.6; l.color = WARM; l.shadow_soft_size = 0.03
         o = link(bpy.data.objects.new("dlO", l)); o.location = (sx * (RX - 0.225), y, RH - 0.24); downs.append(l)
 cove_fill = bpy.data.lights.new("cove_fill", "AREA"); cove_fill.shape = "RECTANGLE"; cove_fill.size = 2 * RX - 1.2; cove_fill.size_y = RY1 - RY0 - 1.2; cove_fill.color = WARM
@@ -238,16 +441,30 @@ bulb_m, bulb_e = emitter("bulb", WARM); cyl("bulb", 0.03, 0.06, (LAMP.x, LAMP.y,
 lampL = bpy.data.lights.new("lampL", "POINT"); lampL.color = WARM; lampL.shadow_soft_size = 0.06; link(bpy.data.objects.new("lampO", lampL)).location = (LAMP.x, LAMP.y, 1.48)
 
 # ------------------------------------------------------------------ AC and wall panel (the wall opposite the sofa)
-plastic = simple("ac_plastic", (0.9, 0.9, 0.9), 0.35, Coat_Weight=0.3)
+plastic = simple("ac_plastic", (0.92, 0.92, 0.91), 0.3, Coat_Weight=0.4, Coat_Roughness=0.15)
 ACP = Vector((X(RX - 0.12), CY - 0.3, RH - 0.62))
-box("ac_body", (0.23, 0.98, 0.31), ACP, plastic, bevel=0.03)
-flap = box("ac_flap", (0.012, 0.9, 0.075), (0, 0, 0), plastic, bevel=0.004)
-flap_piv = link(bpy.data.objects.new("flap_pivot", None)); flap_piv.location = ACP + Vector((-MX * 0.11, 0, -0.13)); flap.parent = flap_piv; flap.location = (0, 0, -0.035)
-led_m, led_e = emitter("ac_led", (0.3, 0.85, 1.0)); box("ac_led", (0.002, 0.06, 0.018), ACP + Vector((-MX * 0.117, 0.33, -0.04)), led_m)
-grille = simple("ac_grille", (0.55, 0.56, 0.58), 0.5)
-for k in range(9): box(f"slat{k}", (0.004, 0.86, 0.004), ACP + Vector((-MX * 0.116, 0, 0.11 - k * 0.012)), grille)
+acb = rounded_slab("ac_body", 0.23, 0.26, 1.0, 0.06, 0.006, plastic); acb.rotation_euler = (-math.pi / 2, 0, 0); acb.location = ACP  # depth along x, length along the wall, rounded front edges
+seam_m = simple("ac_seam", (0.55, 0.55, 0.55), 0.5); vent_m = simple("ac_vent", (0.08, 0.08, 0.08), 0.6)
+box("ac_seam", (0.002, 0.96, 0.003), ACP + Vector((-MX * 0.1155, 0, 0.05)), seam_m)
+for k in range(22): box(f"ac_slot{k}", (0.12, 0.012, 0.003), ACP + Vector((0, -0.42 + k * 0.04, 0.1305)), vent_m)
+import bmesh
+lv = bmesh.new(); prof = [(-0.0, -0.0), (-0.03, -0.012), (-0.06, -0.01), (-0.085, 0.004)]
+for i_, (px, pz) in enumerate(prof):
+    lv.verts.new((px, -0.46, pz)); lv.verts.new((px, 0.46, pz))
+lv.verts.ensure_lookup_table()
+for i_ in range(len(prof) - 1): lv.faces.new((lv.verts[2 * i_], lv.verts[2 * i_ + 1], lv.verts[2 * i_ + 3], lv.verts[2 * i_ + 2]))
+lme = bpy.data.meshes.new("ac_louvre"); lv.to_mesh(lme); lv.free(); flap = link(bpy.data.objects.new("ac_flap", lme)); lme.materials.append(plastic)
+sol = flap.modifiers.new("t", "SOLIDIFY"); sol.thickness = 0.004
+for f_ in lme.polygons: f_.use_smooth = True
+flap_piv = link(bpy.data.objects.new("flap_pivot", None)); flap_piv.location = ACP + Vector((-MX * 0.09, 0, -0.128)); flap.parent = flap_piv; flap.scale.x = MX
+disp_m, N, L, p = new_mat("ac_display"); p.inputs["Base Color"].default_value = (0, 0, 0, 1); p.inputs["Roughness"].default_value = 0.05; p.inputs["Coat Weight"].default_value = 1.0
+dtx = N.new("ShaderNodeTexImage"); dtx.image = bpy.data.images.load(os.path.join(TEX, "thermo.png")); dmp = N.new("ShaderNodeMapping"); dtc = N.new("ShaderNodeTexCoord")
+dmp.inputs["Scale"].default_value = (0.62, 0.32, 1); dmp.inputs["Location"].default_value = (0.08, 0.36, 0); L.new(dtc.outputs["UV"], dmp.inputs["Vector"]); L.new(dmp.outputs["Vector"], dtx.inputs["Vector"])
+L.new(dtx.outputs["Color"], p.inputs["Emission Color"]); p.inputs["Emission Strength"].default_value = 0.0; led_e = p.inputs["Emission Strength"]
+plane("ac_display", 0.07, 0.035, ACP + Vector((-MX * 0.1162, 0.33, 0.0)), disp_m, rot=(math.pi / 2, 0, -MX * math.pi / 2))
 THP = Vector((X(RX - 0.006), RY0 + 1.35, 1.35)); panel_body = simple("panel_body", (0.06, 0.06, 0.065), 0.3, 0.2, Coat_Weight=1.0)
-box("thermo_body", (0.012, 0.09, 0.132), THP, panel_body, bevel=0.004)
+bp = rounded_slab("thermo_back", 0.1, 0.142, 0.006, 0.01, 0.0015, simple("backplate", (0.86, 0.85, 0.83), 0.4)); bp.rotation_euler = (math.pi / 2, 0, -MX * math.pi / 2); bp.location = THP + Vector((MX * 0.003, 0, 0))
+pb = rounded_slab("thermo_body", 0.086, 0.128, 0.009, 0.008, 0.0012, panel_body); pb.rotation_euler = (math.pi / 2, 0, -MX * math.pi / 2); pb.location = THP + Vector((-MX * 0.002, 0, 0))
 th_m, N, L, p = new_mat("thermo_screen"); p.inputs["Base Color"].default_value = (0, 0, 0, 1); p.inputs["Roughness"].default_value = 0.05; p.inputs["Coat Weight"].default_value = 1.0
 tt = N.new("ShaderNodeTexImage"); tt.image = bpy.data.images.load(os.path.join(TEX, "thermo.png")); L.new(tt.outputs["Color"], p.inputs["Emission Color"]); p.inputs["Emission Strength"].default_value = 0.0
 plane("thermo_screen", 0.078, 0.117, THP + Vector((-MX * 0.0065, 0, 0)), th_m, rot=(math.pi / 2, 0, -MX * math.pi / 2))
@@ -279,14 +496,18 @@ def curtain(name, x_fixed, x_far, start_frac):
     return k1
 kl = curtain("curtain_l", GX0 - 0.1, 0.02, 0.17); kr = curtain("curtain_r", GX1 + 0.1, -0.02, 0.17)
 box("curtain_track", (GX1 - GX0 + 0.4, 0.04, 0.025), (0, RY1 - 0.17, GZ1 + 0.01), black_metal)
+cyl("curtain_motor", 0.022, 0.32, (GX1 + 0.32, RY1 - 0.17, GZ1 - 0.01), simple("motor", (0.85, 0.85, 0.84), 0.35), rot=(0, math.pi / 2, 0))
 
 # ------------------------------------------------------------------ the phone on the coffee table
 PW, PHh, PD = 0.0745, 0.1605, 0.0082
 PHONE = Vector((TABLE.x + MX * 0.12, TABLE.y - 0.25, TABLE_TOP + PD / 2 + 0.001))
 phone = link(bpy.data.objects.new("phone", None)); phone.location = PHONE
-alu = simple("frame_metal", tuple(P["phone_color"]), 0.22, 1.0); blk = simple("black_glass", (0, 0, 0), 0.02, Coat_Weight=1.0, Coat_Roughness=0.02)
-b_ = box("p_body", (PW, PHh, PD), (0, 0, 0), alu, bevel=0.0038); b_.parent = phone
-f_ = box("p_front", (PW - 0.0008, PHh - 0.0008, 0.0008), (0, 0, PD / 2 - 0.0002), blk, bevel=0.0036); f_.parent = phone
+alu = simple("frame_metal", tuple(P["phone_color"]), 0.18, 1.0, Anisotropic=0.6); blk = simple("black_glass", (0, 0, 0), 0.02, Coat_Weight=1.0, Coat_Roughness=0.02)
+b_ = rounded_slab("p_body", PW, PHh, PD - 0.0012, 0.0105, 0.0011, alu); b_.parent = phone              # flat titanium band, rounded corners
+f_ = rounded_slab("p_front", PW - 0.0006, PHh - 0.0006, 0.0007, 0.0102, 0.0005, blk); f_.location = (0, 0, PD / 2 - 0.0005); f_.parent = phone
+k_ = rounded_slab("p_back", PW - 0.0006, PHh - 0.0006, 0.0007, 0.0102, 0.0005, simple("back_glass", tuple(P["phone_color"]), 0.35, 0.2, Coat_Weight=0.6)); k_.location = (0, 0, -PD / 2 + 0.0005); k_.parent = phone
+for nm, yy, ln, sd in (("btn_power", 0.02, 0.018, 1), ("btn_up", 0.035, 0.012, -1), ("btn_dn", 0.018, 0.012, -1), ("btn_act", 0.055, 0.007, -1)):
+    bt = rounded_slab(nm, 0.0012, ln, 0.0026, 0.0006, 0.0, alu); bt.location = (sd * (PW / 2 + 0.0004), yy, 0); bt.parent = phone
 scr_m, N, L, p = new_mat("p_screen"); p.inputs["Base Color"].default_value = (0, 0, 0, 1); p.inputs["Roughness"].default_value = 0.03; p.inputs["Coat Weight"].default_value = 1.0
 a0 = N.new("ShaderNodeTexImage"); a0.image = bpy.data.images.load(os.path.join(TEX, "app0.png")); a1 = N.new("ShaderNodeTexImage"); a1.image = bpy.data.images.load(os.path.join(TEX, "app1.png"))
 mxp = N.new("ShaderNodeMix"); mxp.data_type = "RGBA"; mxp.name = "press"; L.new(a0.outputs["Color"], mxp.inputs[6]); L.new(a1.outputs["Color"], mxp.inputs[7]); L.new(mxp.outputs[2], p.inputs["Emission Color"])
@@ -355,7 +576,11 @@ def apply(t):
     pp = scr_m.node_tree.nodes["Principled BSDF"]; tb = beat("tap")
     kv(pp.inputs["Emission Strength"], 1.6 * smooth(prog(t, tb["t0"] - 0.9, tb["t0"] - 0.4)) * (1 - 0.6 * smooth(prog(t, tb["t1"] + 2.0, tb["t1"] + 3.5))), fr)
     kv(scr_m.node_tree.nodes["press"].inputs[0], smooth(prog(t, tb["t0"] + tb["press"], tb["t0"] + tb["press"] + 0.25)), fr)
-    lb = beat("lights"); lt = (lb["t0"] + 0.2, lb["t0"] + 1.9)
+    lb = beat("lights")
+    if lb: lt, lvl = (lb["t0"] + 0.2, lb["t0"] + 1.9), 1.0
+    else:  # by day the "Arrive home" tap brings the lights up softly, so the room never goes gloomy behind closed sheers
+        lt, lvl = (tb["t0"] + tb["press"] + 0.5, tb["t0"] + tb["press"] + 2.4), 0.6
+    dim = dim * lvl
     c = smooth(prog(t, *lt)) ** 1.6 * dim; kv(cove_e.inputs["Strength"], 60 * c, fr); cove_fill.energy = 220 * c; key(cove_fill, "energy", fr)
     d = smooth(prog(t, lt[0] + 0.6, lt[1] + 0.6)) ** 1.6 * dim; kv(dl_e.inputs["Strength"], 25 * d, fr)
     for l in downs: l.energy = 32 * d; key(l, "energy", fr)
@@ -366,7 +591,7 @@ def apply(t):
     for kb in (kl, kr): kb.value = k; key(kb, "value", fr)
     ca, cb = bt("climate", 0.0, 0.5); tn = th_m.node_tree.nodes["Principled BSDF"]; kv(tn.inputs["Emission Strength"], 1.2 * smooth(prog(t, ca - 0.3, ca + 0.2)) * dim, fr)
     flap_piv.rotation_euler = (0, MX * -math.radians(55) * ease_out(prog(t, ca + 0.2, ca + 1.1)), 0); key(flap_piv, "rotation_euler", fr)
-    kv(led_e.inputs["Strength"], 6 * smooth(prog(t, ca + 0.1, ca + 0.3)), fr)
+    kv(led_e, 1.5 * smooth(prog(t, ca + 0.1, ca + 0.3)) * dim, fr)
     pos, tgt, fs, lens = cam_pose(t); dp, dr = handheld(t)
     cam.location = pos + dp; e = (tgt - pos).to_track_quat("-Z", "Y").to_euler(); e.x += dr[0]; e.z += dr[1]; cam.rotation_euler = e
     key(cam, "location", fr); key(cam, "rotation_euler", fr)
