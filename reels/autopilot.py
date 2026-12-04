@@ -433,7 +433,8 @@ def cmd_schedule(slug, day):
     row = {"week_of": (day - dt.timedelta(days=day.weekday())).isoformat(), "scheduled_at": when.isoformat(), "format": "reel",
            "topic": f"Reel: {spec.get('concept', slug)[:120]}", "pillar": "service", "slides": [], "caption": caption,
            "status": "approved" if approve else "draft", "approved_at": dt.datetime.now(dt.timezone.utc).isoformat() if approve else None,
-           "video_url": f"/reels/{slug}.mp4", "cover_url": f"/reels/{slug}.jpg", "instagram": True, "facebook": True, "fb_status": "pending",
+           "video_url": os.environ.get("REEL_VIDEO_URL") or f"/reels/{slug}.mp4",
+           "cover_url": os.environ.get("REEL_COVER_URL") or f"/reels/{slug}.jpg", "instagram": True, "facebook": True, "fb_status": "pending",
            "tiktok": {"privacy_level": "SELF_ONLY", "allow_comment": False, "brand_organic": False, "brand_content": False, "consented_at": None},
            "tiktok_status": "pending"}
     out = sb("social_posts", "POST", row, prefer="return=representation")

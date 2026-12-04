@@ -49,17 +49,37 @@ jobs:
           pip install -q kokoro-onnx soundfile numpy sherpa-onnx
       - name: Use this repo's renderer
         run: rsync -a engine/reels/ crm/scripts/reels/
+      - name: Move unposted Reels into Storage, drop old files
+        working-directory: crm
+        continue-on-error: true
+        run: |
+          python3 ../engine/reels/store.py migrate .
+          python3 ../engine/reels/store.py prune --days 14
       - name: Make the Reel
         id: make
         working-directory: crm
         run: python3 scripts/reels/autopilot.py make $DATE_ARG
+      - name: Upload the video to Storage
+        if: steps.make.outputs.slug != ''
+        working-directory: crm
+        run: |
+          # Videos live in Supabase Storage (bucket "reels"), not in the CRM repo: each one there was copied into every
+          # Vercel build. If the upload fails, fall back to committing the files to public/reels as before.
+          SLUG=${{ steps.make.outputs.slug }}
+          if urls=$(python3 ../engine/reels/store.py put public/reels/$SLUG.mp4 public/reels/$SLUG.jpg); then
+            echo "REEL_VIDEO_URL=$(echo "$urls" | sed -n 1p)" >> $GITHUB_ENV
+            echo "REEL_COVER_URL=$(echo "$urls" | sed -n 2p)" >> $GITHUB_ENV
+          else
+            echo "REEL_IN_REPO=1" >> $GITHUB_ENV
+          fi
       - name: Push it to zenstax-crm
         if: steps.make.outputs.slug != ''
         working-directory: crm
         run: |
           git config user.name "ZenStax Reels autopilot"
           git config user.email "autopilot@zenstaxit.net"
-          git add scripts/reels/scripts scripts/reels/rotation.json scripts/reels/voiceovers scripts/reels/footage/index.json public/reels
+          git add scripts/reels/scripts scripts/reels/rotation.json scripts/reels/voiceovers scripts/reels/footage/index.json
+          if [ -n "${REEL_IN_REPO:-}" ]; then git add -f public/reels/${{ steps.make.outputs.slug }}.*; fi
           git commit -q -m "Reels autopilot: ${{ steps.make.outputs.slug }}"
           # the renderer copied in from this repo is left unstaged on purpose: drop it before rebasing, and fail the job
           # (so nothing gets scheduled) if the Reel never reaches the CRM
