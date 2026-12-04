@@ -27,4 +27,5 @@ jobs:
           git remote add origin "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}"
           (git fetch -q origin media && git checkout -q -b media FETCH_HEAD) || git checkout -q --orphan media
           rm -rf "${{ inputs.name }}" && mkdir -p "${{ inputs.name }}" && cp -r ../incoming/. "${{ inputs.name }}/"
+          find "${{ inputs.name }}" -type f -size +95M -print -delete  # GitHub refuses files over 100 MB
           git add -A && git commit -q -m "media: ${{ inputs.name }} from run ${{ inputs.run_id }}" && git push -q origin HEAD:media

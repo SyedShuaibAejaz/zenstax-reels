@@ -71,8 +71,8 @@ jobs:
         with:
           name: reel-3d
           path: |
-            run/*.mp4
-            run/*.jpg
+            run/${{ env.SLUG }}.mp4
+            run/${{ env.SLUG }}.jpg
             run/plan.json
           retention-days: 14
       - name: Push to the CRM and schedule the 20:00 draft
