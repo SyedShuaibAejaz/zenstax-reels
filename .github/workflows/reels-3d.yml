@@ -68,7 +68,7 @@ jobs:
       - name: Assets, camera check, QA stills
         if: steps.day.outputs.go == 'yes'
         run: |
-          pip install -q bpy==5.3.0
+          pip install -q bpy==5.3.0 pillow
           python engine/tools/polyhaven.py fetch ph 2k $(python engine/blender3d/plan3d.py assets run)
           cat > qa.py <<'PY'
           # a still that is almost black, blown out or flat (a lens inside furniture or against a wall) is a broken shot
