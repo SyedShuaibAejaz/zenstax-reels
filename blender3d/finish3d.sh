@@ -17,5 +17,5 @@ fl.append(f"{mix}amix=inputs={n}:normalize=0,apad=whole_dur={p['length']},atrim=
 subprocess.run(["ffmpeg", "-loglevel", "error", "-y", *ins, "-filter_complex", ";".join(fl), "-map", "[v]", "-ac", "1", "voice.wav"], check=True)
 PY
 ffmpeg -loglevel error -y -i voice.wav -i sfx.wav -filter_complex "[0:a]aformat=channel_layouts=stereo,asplit[vo][vk];[1:a]volume=1.6[fx];[fx][vk]sidechaincompress=threshold=0.05:ratio=4:attack=20:release=300[duck];[duck][vo]amix=inputs=2:normalize=0,alimiter=limit=0.89[a]" -map "[a]" mix.wav
-ffmpeg -loglevel error -y -i held.mp4 -framerate 24 -i ov/%05d.png -i mix.wav -filter_complex "[0:v][1:v]overlay=0:0:format=auto,format=yuv420p[vid]" -map "[vid]" -map 2:a -t $LEN -c:v libx264 -preset slow -crf 17 -c:a aac -b:a 256k -movflags +faststart "$OUT"
+ffmpeg -loglevel error -y -i held.mp4 -framerate 24 -i ov/%05d.png -i mix.wav -filter_complex "[0:v][1:v]overlay=0:0:format=auto,format=yuv420p[vid]" -map "[vid]" -map 2:a -t $LEN -c:v libx264 -preset slow -crf 20 -maxrate 13M -bufsize 26M -c:a aac -b:a 256k -movflags +faststart "$OUT"
 echo "done $OUT"
