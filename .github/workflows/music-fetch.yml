@@ -1,0 +1,68 @@
+# One-off: download chosen Mixkit tracks (Mixkit Stock Music Free License: commercial social use, no attribution) into the
+# private zenstax-crm repo's scripts/reels/music. Never commits music to this public repo.
+name: Fetch music
+on:
+  workflow_dispatch:
+    inputs:
+      tracks:
+        description: "Space-separated Mixkit track slugs (title in lowercase-with-dashes)"
+        required: false
+        default: "deep-urban hazy-after-hours cyberpunk-city deep-techno-ambience minimal-techno-01 techno-fest-vibes infinity close-up sci-fi-score minimal-emotion better-times-are-coming ramp-it-up"
+permissions:
+  contents: read
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: SyedShuaibAejaz/zenstax-crm
+          token: ${{ secrets.CRM_TOKEN }}
+          path: crm
+          sparse-checkout: scripts/reels/music
+      - name: Download
+        env:
+          TRACKS: ${{ inputs.tracks }}
+        run: |
+          set -u
+          UA="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/124 Safari/537.36"
+          : > pages.html
+          for tag in technology electronic cinematic corporate ambient urban; do
+            for pg in 1 2 3 4 5; do
+              url="https://mixkit.co/free-stock-music/tag/$tag/"; [ $pg -gt 1 ] && url="${url}?page=$pg"
+              curl -sL -A "$UA" "$url" >> pages.html || true
+            done
+          done
+          grep -oE 'https://assets\.mixkit\.co/[^"'"'"' ]+\.mp3' pages.html | sort -u > urls.txt
+          echo "found $(wc -l < urls.txt) mp3 links"
+          python3 - <<'PY'
+          import os, re, html
+          page = html.unescape(open("pages.html", encoding="utf-8", errors="ignore").read())
+          urls = open("urls.txt").read().split()
+          want = os.environ["TRACKS"].split()
+          out = open("picks.txt", "w")
+          for slug in want:
+              hit = next((u for u in urls if f"-{slug}-" in u or u.rsplit("/", 1)[-1].startswith(f"mixkit-{slug}-")), None)
+              if not hit:  # newer pages: /music/<id>/<id>.mp3 sits near the track title
+                  title = slug.replace("-", " ")
+                  for m in re.finditer(re.escape(title), page, re.I):
+                      near = re.search(r'https://assets\.mixkit\.co/[^"\' ]+\.mp3', page[m.start(): m.start() + 4000])
+                      if near: hit = near.group(0); break
+              print(slug, hit or "NOT FOUND")
+              if hit: out.write(f"{slug} {hit}\n")
+          PY
+          mkdir -p crm/scripts/reels/music
+          while read slug url; do
+            curl -sL -A "$UA" -o "crm/scripts/reels/music/$slug.mp3" "$url"
+            f="crm/scripts/reels/music/$slug.mp3"; if [ "$(stat -c%s "$f" 2>/dev/null || echo 0)" -lt 200000 ] || ! file "$f" | grep -qiE "audio|mpeg|ID3"; then echo "bad file: $slug"; rm -f "crm/scripts/reels/music/$slug.mp3"; fi
+          done < picks.txt
+          ls -la crm/scripts/reels/music
+      - name: Commit to the CRM
+        working-directory: crm
+        run: |
+          git config user.name "ZenStax Reels autopilot"
+          git config user.email "autopilot@zenstaxit.net"
+          git add scripts/reels/music/*.mp3
+          git diff --cached --quiet && { echo "nothing new"; exit 0; }
+          git commit -q -m "Reels music: add tracks from Mixkit"
+          for i in 1 2 3; do git pull --rebase -q origin main && git push -q origin HEAD:main && break; sleep 7; done

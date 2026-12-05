@@ -5,7 +5,7 @@ const dir = process.argv[2], here = path.dirname(new URL(import.meta.url).pathna
 const web = path.join(dir, "web"); fs.mkdirSync(path.join(web, "fonts"), { recursive: true }); fs.mkdirSync(path.join(dir, "ov"), { recursive: true });
 fs.copyFileSync(path.join(here, "assets/overlay.html"), path.join(web, "overlay.html"));
 for (const f of fs.readdirSync(path.join(here, "assets/fonts"))) fs.copyFileSync(path.join(here, "assets/fonts", f), path.join(web, "fonts", f));
-let html = fs.readFileSync(path.join(web, "overlay.html"), "utf8").replace(/Comment “[A-Z]+”/, `Comment “${plan.keyword || "SMART"}”`);
+let html = fs.readFileSync(path.join(web, "overlay.html"), "utf8").replace(/Send this to someone/, plan.cta || "Send this to someone");
 fs.writeFileSync(path.join(web, "overlay.html"), html); fs.writeFileSync(path.join(web, "plan.js"), "window.PLAN = " + JSON.stringify(plan) + ";");
 const b = await pw.chromium.launch(); const p = await b.newPage({ viewport: { width: 1080, height: 1920 } });
 await p.goto("file://" + path.join(web, "overlay.html")); await p.evaluate(() => document.fonts.ready);

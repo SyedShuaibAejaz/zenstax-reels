@@ -61,11 +61,27 @@ put(lp(rng.standard_normal(len(k)), 0.02 + 0.3 * (k / 2.0) ** 2) * (k / 2.0) ** 
 k = np.arange(int(2.2 * SR)) / SR
 put(np.sin(2 * np.pi * 48 * k) * env(k, 0.004, 0.45), END + 0.05, db(-9)); put(lp(rng.standard_normal(len(k)), 0.05) * env(k, 0.01, 0.6), END + 0.05, db(-26))
 for i in range(4): put(pop(1200 + 60 * i), END + 0.6 + 0.07 * i, db(-30))
-# music bed: a warm pad in D (D3 F#3 A3 E4), darker until the lights, opening up after
-pad = sum(np.sin(2 * np.pi * f * t + ph) * g for f, ph, g in ((146.8, 0, 1), (185, 1, .6), (220, 2, .55), (329.6, .5, .3)))
-pad *= np.interp(t, [0, LIG - 2, LIG, LIG + 3.4, OFF, END, DUR], [0.35, 0.4, 0.5, 1.0, 1.0, 0.7, 0.35]) * (0.75 + 0.25 * np.sin(2 * np.pi * t / 6.1))
-padl = lp(pad, np.interp(t, [0, LIG, LIG + 3.4, DUR], [0.01, 0.01, 0.06, 0.06]))
-L += padl * db(-31); R += np.roll(padl, 300) * db(-31)
+# music bed: a real track from the CRM's licensed library when it's there (5 Dec 2026: the synth pad sounded thin),
+# starting quiet and opening up at the lights; else the old warm pad in D.
+MUS = os.path.join(os.environ.get("CRM_DIR", "crm"), "scripts/reels/music")
+PREF = ["minimal-emotion", "deep-techno-ambience", "hazy-after-hours", "better-times-are-coming", "digital-clouds", "close-up", "infinity"]
+tracks = [f"{p}.mp3" for p in PREF if os.path.exists(os.path.join(MUS, f"{p}.mp3"))]
+OPEN = LIG if LIG is not None else CUR[0]
+if tracks:
+    import subprocess
+    pick = tracks[sum(map(ord, PLAN.get("day", ""))) % len(tracks)]
+    raw = subprocess.run(["ffmpeg", "-loglevel", "error", "-i", os.path.join(MUS, pick), "-t", f"{DUR:.2f}", "-af",
+                          "loudnorm=I=-16:TP=-2", "-ar", str(SR), "-ac", "2", "-f", "s16le", "-"], capture_output=True, check=True).stdout
+    m = np.frombuffer(raw, "<i2").astype(np.float64).reshape(-1, 2) / 32768
+    m = np.pad(m, ((0, max(0, n - len(m))), (0, 0)))[:n]
+    lvl = np.interp(t, [0, 0.4, OPEN - 1.5, OPEN + 0.6, END, DUR - 1.2, DUR], [0, 0.5, 0.55, 1.0, 1.0, 0.8, 0])
+    L += m[:, 0] * lvl * db(-17); R += m[:, 1] * lvl * db(-17)
+    print("music", pick)
+else:
+    pad = sum(np.sin(2 * np.pi * f * t + ph) * g for f, ph, g in ((146.8, 0, 1), (185, 1, .6), (220, 2, .55), (329.6, .5, .3)))
+    pad *= np.interp(t, [0, OPEN - 2, OPEN, OPEN + 3.4, OFF, END, DUR], [0.35, 0.4, 0.5, 1.0, 1.0, 0.7, 0.35]) * (0.75 + 0.25 * np.sin(2 * np.pi * t / 6.1))
+    padl = lp(pad, np.interp(t, [0, OPEN, OPEN + 3.4, DUR], [0.01, 0.01, 0.06, 0.06]))
+    L += padl * db(-31); R += np.roll(padl, 300) * db(-31)
 pk = max(np.abs(L).max(), np.abs(R).max()); g = db(-2) / pk if pk > db(-2) else 1
 with wave.open(os.path.join(D, "sfx.wav"), "wb") as w:
     w.setnchannels(2); w.setsampwidth(2); w.setframerate(SR); w.writeframes((np.stack([L, R], 1) * g * 32767).astype("<i2").tobytes())

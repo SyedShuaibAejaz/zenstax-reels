@@ -33,15 +33,28 @@ import make  # noqa: E402  (its checks are the single source of the rules)
 
 # How the first line grabs attention. Rotated so no two Reels in a row open the same way.
 HOOK_TYPES = {
-    "question": "Ask the viewer a direct question about their own business (\"Still answering leads at midnight?\").",
-    "bold-claim": "A short, confident statement that challenges what they assume (no invented numbers).",
-    "pov": "\"POV:\" opener that puts the viewer inside a moment they know.",
-    "mistake": "Name a common mistake they are probably making right now.",
-    "objection": "Start from the objection they have (\"Too expensive?\", \"No time?\") and flip it.",
-    "before-after": "Open on the bad 'before' moment, promise the 'after'.",
-    "you-statement": "Talk straight to one buyer by role (\"Real estate agents, this one's for you.\").",
-    "consequence": "What happens if they ignore it (a lost lead, a dead camera), stated plainly.",
+    # Warning hooks: our best Reels (CCTV "probably recording" 175 reach, "Don't pay yet", "10:02 am internet down")
+    # all opened on a risk the viewer recognises. Ad-style openers (product, price, "stop wasting...") lost viewers in 2-4 s.
+    "never": "\"Never [risky thing they do]. Here's why.\" (\"Never pay a new supplier bank account before this check.\")",
+    "one-mistake": "\"You're one [mistake] away from losing [result].\" (\"You're one full hard drive away from no CCTV footage.\")",
+    "dont-until": "\"Don't [decision] until you can answer this.\" (\"Don't sign an office lease until you've checked the network cupboard.\")",
+    "every-time": "\"Every [time] you [delay], [consequence].\" (\"Every hour a lead waits for a reply, someone else answers it.\")",
+    "costing-you": "\"The [thing] you never changed is costing you [result].\" (\"The router your ISP gave you is slowing the whole office.\")",
+    "skip-it": "\"Skip [step] and [consequence].\" (\"Skip the cable labels and your next IT visit takes three hours.\")",
+    "ignore-sign": "\"Ignore [warning sign] and you'll pay for it in [cost].\" (\"Ignore that blinking light on your recorder and you'll find out after a break-in.\")",
+    "cant-get-wrong": "\"[Thing] is the one thing you can't get wrong in [business type].\" (\"Follow-up is the one thing you can't get wrong in real estate.\")",
+    "how-to-ruin": "\"Here's how to ruin your [thing]\" said straight, then the fix (\"Here's how to ruin your office Wi-Fi in one afternoon.\")",
+    "changing": "\"[Thing] is changing. The [audience] who adapt win.\" (only for a real, general change; no invented laws or stats)",
 }
+HOOK_RULES = """HOOK (the first line of voice and the first title; it decides whether anyone keeps watching):
+- Fill the hook template above with something specific to the product and a UAE small business. Think of 10 versions, keep the most
+  specific and surprising one. A stranger must get it in under 2 seconds: 6-12 words, plain words, one idea.
+- Name a risk or a cost the viewer recognises from their own shop, office, villa or sales. Never open with ZenStax, the product name,
+  a price, "Stop wasting...", "Overwhelmed by...", "Tired of...", "Meet..." or a question with an obvious yes.
+- Every scene's "say" talks about exactly what that scene shows (its title and UI); the title repeats the key word being said.
+  One idea per scene, short spoken sentences, so cuts, sound and words land together.
+- The pitch (ZenStax, the service, the offer) comes only in the last two scenes. The middle shows why the warning is true and the fix.
+- No invented stories or results ("we found 30 cables", "a client lost..."): warn in general terms."""
 ON_SITE = {"network", "cctv", "smart-home", "elv"}
 SOFTWARE = {"crm", "crm-real-estate", "websites", "demo-website", "automation"}
 # Footage tags that fit each product (footage/index.json).
@@ -242,6 +255,8 @@ THIS REEL (decided by code, follow exactly):
 - product: {pick['product']}
 - ad format: {pick['format']}
 - hook type: {pick['hook_type']}: {HOOK_TYPES[pick['hook_type']]}
+
+{HOOK_RULES}
 - one middle scene uses the 3D hero: "ui": {{"kind": "{pick['hero']}", "title": "short caption", "items": [2-3 short words]}}
 - the other middle scene uses the signature move "{pick['kinds'][0]}" (an optional third middle scene may use {pick['kinds'][1]} or {pick['kinds'][2]})
 
@@ -261,7 +276,7 @@ SHAPE: 5 scenes: hook, solution, show, proof, cta (4 or 6 is OK: 1-3 middle scen
   like "Marina buyer", status: 1-2 words}}, "open": {{"title": the first row's name, "lines": [2-3 short facts, 3-6 words]}}).
 - 3D hero items are the 2-3 points shown on the glass panels the camera flies through: 1-3 words each.
 - proof: "ui": {{"kind": "proof", "offer": real price like "AED 199/month" or "Free site survey", "pills": [2-4 short true facts]}}.
-- cta: {{"beat": "cta", "end": {{"line": "Software. Data. Network. Security.", "cta": "Comment \\"KEYWORD\\"", "url": "zenstaxit.net", "locations": "Ajman • Dubai • Sharjah"}}, "say": "..."}}.
+- cta: {{"beat": "cta", "end": {{"line": "Software. Data. Network. Security.", "cta": "Send this to your team", "url": "zenstaxit.net", "locations": "Ajman • Dubai • Sharjah"}}, "say": "..."}}.
 - "title": 2-5 words, "|" breaks the line, *word* is the cyan highlight (one per title). Optional "eyebrow": 2-4 word tag above it.
 - Every on-screen text is short: UI labels 2-4 words, pills 1-4 words, bubbles under 8 words. Text that doesn't fit is refused.
 
@@ -286,7 +301,7 @@ EXAMPLE (same JSON shape; write a different Reel with a different angle and diff
 
 Return JSON only: {{"script": {{"slug": "lowercase-with-dashes", "formula": "director", "style": "director", "format": "{pick['format']}",
 "product": "{pick['product']}", "concept": "one sentence", "pillar": "service", "scenes": [...]}},
-"caption": "Instagram caption with line breaks: first line under 125 characters that hooks with something concrete, a blank line, 2-4 short lines of body (use digits for prices, e.g. AED 399), a blank line, one ask with the same KEYWORD, a blank line, then exactly 3 hashtags on the last line. No em dashes."}}"""
+"caption": "Instagram caption with line breaks: first line under 125 characters that hooks with something concrete, a blank line, 2-4 short lines of body (use digits for prices, e.g. AED 399), a blank line, one ask to share it (e.g. \"Send this to whoever handles your office IT.\" or \"Tag a broker who needs this.\"), a blank line, then exactly 3 hashtags on the last line. No em dashes."}}"""
 
 
 def lint_caption(text):

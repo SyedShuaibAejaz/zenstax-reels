@@ -603,6 +603,21 @@ def sfx_track(cues, n):
     def vary(sig, ratio, gain):  # never play one sample identically twice (saas-animation sound rules): pitch + level
         idx = np.arange(0, len(sig) - 1, ratio)
         return (np.interp(idx, np.arange(len(sig)), sig) * gain).astype(np.float32)
+    # hook impact: a sub drop + short air burst as the first headline lands (the 2-second window that keeps viewers)
+    ki = np.arange(int(0.7 * SR)) / SR
+    impact = (0.22 * np.sin(2 * np.pi * (70 * ki - 22 * ki ** 2)) * np.exp(-ki / 0.2)
+              + 0.05 * rng.standard_normal(len(ki)) * np.exp(-ki / 0.03)).astype(np.float32)
+    first = min((c["t"] for c in cues), default=0.3)
+    put(impact, max(0.0, min(first, 0.6) - 0.02))
+    # riser into the end card: filtered noise + rising tone that peaks on the last cut
+    whs = [c["t"] for c in cues if c["type"] == "whoosh"]
+    if whs:
+        kr = np.arange(int(1.6 * SR)) / SR; ramp = (kr / kr[-1]) ** 2.2
+        rn = rng.standard_normal(len(kr)).astype(np.float32); y, rz = 0.0, np.zeros_like(rn)
+        for idx, x in enumerate(rn):
+            y += (0.01 + 0.3 * ramp[idx]) * (x - y); rz[idx] = y
+        riser = ((rz * 0.5 + 0.06 * np.sin(2 * np.pi * (220 * kr + 260 * kr ** 2))) * ramp * 0.35).astype(np.float32)
+        put(riser, whs[-1] - 1.6)
     npop = nwh = 0
     for c in cues:
         if c["type"] == "whoosh":
@@ -955,7 +970,7 @@ def main(path):
             subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-ss", str(start), "-i", track, "-t", f"{total:.2f}", "-af",
                             f"afade=t=in:d=0.3,afade=t=out:st={max(0, total - 1.8):.2f}:d=1.8,loudnorm=I=-16:TP=-2",
                             "-ar", "44100", "-ac", "2", mwav], check=True)
-            music_gain = spec.get("music_gain", 0.2)
+            music_gain = spec.get("music_gain", 0.3)
         else:
             subprocess.run([sys.executable, os.path.join(HERE, "music.py"), mwav, f"{total:.2f}", str(spec.get("seed", sum(map(ord, slug)) % 1000))], check=True)
             music_gain = 0.25
@@ -980,13 +995,13 @@ def main(path):
                     sf.write(os.path.join(tmp, "sfx.wav"), sfx_track(cues, len(voice_track)), SR)
         if keep:
             subprocess.run(["cp", silent, reel_json, keep], check=True)
-        # Voice up front: levelled to -16 LUFS and given a little presence. Music sits about 14 dB under it, with
+        # Voice up front: levelled to -16 LUFS and given a little presence. Music sits about 11 dB under it, with
         # the voice's frequencies (2-4 kHz) carved out of it, and ducks a further ~8 dB while someone is speaking.
         sfx = os.path.join(tmp, "sfx.wav")
         has_sfx = os.path.exists(sfx)
         fc = ("[1:a]highpass=f=80,deesser=i=0.35:m=0.5:f=0.5,loudnorm=I=-16:TP=-2:LRA=7,acompressor=threshold=-20dB:ratio=2.5:attack=5:release=100,"
               "equalizer=f=170:t=q:w=1:g=1.5,equalizer=f=3000:t=q:w=1.2:g=2,aresample=44100,asplit=2[v][sc];"  # voice is 24 kHz: match the music or amix ends early and cuts the CTA
-              f"[2:a]equalizer=f=2800:t=q:w=1.4:g=-7,equalizer=f=250:t=q:w=1:g=-3,volume={music_gain}[m];"
+              f"[2:a]equalizer=f=2800:t=q:w=1.4:g=-5,equalizer=f=250:t=q:w=1:g=-3,volume={music_gain}[m];"
               "[m][sc]sidechaincompress=threshold=0.015:ratio=8:attack=10:release=350[md];"
               + ("[3:a]aresample=44100,volume=0.9[sx];[v][md][sx]amix=inputs=3:duration=first:normalize=0,loudnorm=I=-14:TP=-1.5[a]" if has_sfx
                  else "[v][md]amix=inputs=2:duration=first:normalize=0,loudnorm=I=-14:TP=-1.5[a]"))
