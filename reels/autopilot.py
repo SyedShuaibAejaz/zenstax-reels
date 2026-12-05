@@ -47,7 +47,7 @@ HOOK_TYPES = {
     "changing": "\"[Thing] is changing. The [audience] who adapt win.\" (only for a real, general change; no invented laws or stats)",
 }
 HOOK_RULES = """HOOK (the first line of voice and the first title; it decides whether anyone keeps watching):
-- Fill the hook template above with something specific to the product and a UAE small business. Think of 10 versions, keep the most
+- The example in brackets only shows the shape: never reuse its words or its topic. Fill the hook template with something specific to the product and a UAE small business. Think of 10 versions, keep the most
   specific and surprising one. A stranger must get it in under 2 seconds: 6-12 words, plain words, one idea.
 - Name a risk or a cost the viewer recognises from their own shop, office, villa or sales. Never open with ZenStax, the product name,
   a price, "Stop wasting...", "Overwhelmed by...", "Tired of...", "Meet..." or a question with an obvious yes.
