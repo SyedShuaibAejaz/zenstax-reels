@@ -235,7 +235,7 @@ var UI = {
     const e = cfg.end || {};
     pane.style.cssText += ";display:flex;flex-direction:column;align-items:center;justify-content:center;gap:44px;text-align:center";
     pane.innerHTML = `<img src="${R.logo}" style="height:150px"><div style="font:800 64px/1.1 Grotesk;letter-spacing:-1.5px;max-width:640px">${fmt(e.line || "Software. Data. Network. Security.")}</div>
-      <div class="loc">${esc(e.locations || "Ajman • Dubai • Sharjah")}</div><div class="cta"><span class="dot" style="background:#04212A;color:#04212A"></span>${esc(e.cta || "Comment \"DEMO\"")}</div><div class="loc" style="letter-spacing:.06em;text-transform:none">${esc(e.url || "zenstaxit.net")}</div>`;
+      <div class="loc">${esc(e.locations || "Ajman • Dubai • Sharjah")}</div><div class="cta"><span class="dot" style="background:#04212A;color:#04212A"></span>${esc(e.cta || "Send this to your team")}</div><div class="loc" style="letter-spacing:.06em;text-transform:none">${esc(e.url || "zenstaxit.net")}</div>`;
     const kids = [...pane.children], btn = pane.querySelector(".cta");
     o.upd.push((t) => { kids.forEach((el, j) => { const s = spring(t - (o.t0 + .25 + j * .09), j ? SP.settle : SP.hero); el.style.opacity = clamp(s * 1.4); el.style.transform = `translateY(${(1 - s) * 50}px)`; });
       const ph = ((t - o.t0) * .9) % 1; btn.style.setProperty("--ring", (1 - ph) * .8); btn.style.setProperty("--rs", 1 + ph * .12); });

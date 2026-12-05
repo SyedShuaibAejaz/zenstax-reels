@@ -18,7 +18,7 @@
 #url { position: absolute; left: 0; right: 0; top: 1390px; text-align: center; font: 500 34px M; color: #94a3b8; }
 </style></head><body>
 <div id="shade"></div><div id="heads"></div>
-<div id="end"><div id="logoMask"><img id="logo" src="fonts/logo.svg"></div><div id="tag"></div><div id="cta">Comment “SMART”</div><div id="url">zenstaxit.net</div></div>
+<div id="end"><div id="logoMask"><img id="logo" src="fonts/logo.svg"></div><div id="tag"></div><div id="cta">Send this to someone</div><div id="url">zenstaxit.net</div></div>
 <script src="plan.js"></script>
 <script>
 const H = window.PLAN.beats.filter((b) => b.kind !== "end" && b.head && b.head.length).map((b, i) => [b.t0 + 0.15, b.t1 - 0.25, `0${i + 1} / ${b.kind === "tap" ? "one tap" : b.kind}`, b.head[0], b.head[1] || ""]);

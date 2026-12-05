@@ -26,7 +26,13 @@ POOLS = {  # Poly Haven (CC0) assets checked for scale and orientation
     "rug": ["curly_teddy_natural", "wool_boucle", "poly_wool_herringbone"],
 }
 FLOOR_SCALE = {"laminate_floor_02": 0.45, "marble_tiles": 0.35, "terrazzo_tiles": 0.5, "floor_tiles_06": 0.35}
-HOOKS = ["question to the viewer", "relatable moment (POV)", "quiet observation", "before / after", "a small frustration", "one bold claim about comfort (no numbers)"]
+# Warning-style hooks (5 Dec 2026 review: our best Reels opened on a risk the viewer recognises; soft openers lost them in 2-4 s).
+HOOKS = ["never: \"Never [habit] again / Never [risky habit]. Here's why.\" (\"Never leave the AC running all day just to come home cool.\")",
+         "one-mistake: \"You're one [small thing] away from [bad result].\" (\"You're one open curtain away from a 40 degree living room.\")",
+         "dont-until: \"Don't [decision] until you see this.\" (\"Don't finish your villa fit-out until you've seen this.\")",
+         "every-time: \"Every time you [habit], [cost].\" (\"Every evening you walk into a hot, dark flat, the day ends a little worse.\")",
+         "costing-you: \"The [thing] you never changed is costing you [result].\" (\"The light switches you never changed are why the flat feels old.\")",
+         "skip-it: \"Skip [step] and [consequence].\" (\"Skip smart wiring during your fit-out and you'll be breaking walls later.\")"]
 MAXW = {"hook": 11, "tap": 4, "lights": 10, "curtains": 7, "climate": 8, "offer": 16, "end": 7}
 BANNED = re.compile(r"\b(guarantee\w*|best in|#1|number one|cheapest|sira|police|licen[cs]ed|certified|award|aed|dirham\w*|price[sd]?|\d+\s*%|proven|real results)\b", re.I)
 
@@ -105,18 +111,20 @@ def cmd_plan(d, day):
 The film is already decided; write one short spoken line for each beat, in this order:
 {beats_desc}
 
-Hook style for today: {hook_style}. Make the hook concrete and human, not salesy. Do not reuse these recent hooks:
+Hook template for today: {hook_style}. Fill it with something specific to a UAE apartment or villa; think of 10 versions and keep the
+most specific one. A stranger must get it in under 2 seconds. Never open with ZenStax, "smart home", a price or a question with an obvious yes. Do not reuse these recent hooks:
 {past or "- (none yet)"}
 
 Rules (never break): no prices or numbers except "22" for the AC; never promise results, never say guaranteed, best, #1, licensed,
 certified or award; never invent clients or reviews. The offer line must say the visit is free and the quote is fixed and written.
-The "end" line must be exactly an invitation to comment SMART (for example "Comment SMART to book yours."). Plain spoken English,
+The "end" line asks the viewer to share it with someone it fits (for example "Send this to someone building a villa."). Plain spoken English,
 contractions welcome, no em dashes, no exclamation marks, no emoji.
 
 Also write on-screen headlines (2 short lines each, max 3 words per line, the second line is the punchline) for every beat except
 "tap" (one line, max 3 words) and "end" (none), a home-app scene name for the button (2 words, e.g. "Arrive home"),
-and the Instagram caption: first line under 125 characters that asks people to comment SMART for a free site visit, a blank line,
-2-3 short lines of body that mention smart home and the UAE naturally, a blank line, then exactly 3 hashtags on the last line. No links.
+and the Instagram caption: first line under 125 characters that repeats the hook's warning in other words, a blank line,
+2-3 short lines of body that mention smart home, the free site visit and the UAE naturally, a blank line, one ask to share it
+(e.g. "Send this to someone moving into a new villa."), a blank line, then exactly 3 hashtags on the last line. No links.
 The caption must sound like a person and be concrete: name real things (the AC at 22 degrees, curtains, the lights by the sofa, a place such as
 Dubai, Sharjah or Ajman), mix one very short sentence with longer ones, use contractions, and avoid stock marketing words.
 
@@ -132,7 +140,7 @@ Return JSON: {{"lines": {{beat: text}}, "headlines": {{beat: [line1, line2]}}, "
             if len(t.split()) > MAXW[k]: probs.append(f'"{k}" line has {len(t.split())} words, max {MAXW[k]}')
             if BANNED.search(re.sub(r"\b22\b", "", t)): probs.append(f'"{k}" line breaks a rule: {t}')
             if "—" in t or "!" in t: probs.append(f'"{k}" uses an em dash or exclamation mark')
-        if "smart" not in lines.get("end", "").lower(): probs.append('the "end" line must invite people to comment SMART')
+        if not re.search(r"\b(send|share|tag)\b", lines.get("end", ""), re.I): probs.append('the "end" line must ask people to send or share it')
         if not re.search(r"free", lines.get("offer", ""), re.I) or not re.search(r"quote", lines.get("offer", ""), re.I):
             probs.append('the "offer" line must say the visit is free and mention the fixed written quote')
         for k in kinds:
