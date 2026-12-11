@@ -31,6 +31,7 @@ DUBAI = dt.timezone(dt.timedelta(hours=4))
 sys.path.insert(0, HERE)
 import make  # noqa: E402  (its checks are the single source of the rules)
 import direction  # noqa: E402  (film Reels: a new direction for every Reel)
+import learn  # noqa: E402  (film Reels: how people watched the last ones, and what changes because of it)
 FILM = CONFIG.get("engine", "film") == "film"
 
 # How the first line grabs attention. Rotated so no two Reels in a row open the same way.
@@ -160,7 +161,17 @@ def recent_scripts(n=14):
     return out
 
 
-def choose(day, rot, rng):
+def _words(t):
+    return {w for w in re.findall(r"[a-z']+", str(t).lower()) if len(w) > 3}
+
+
+def too_close(a, b):
+    """Two lines share most of their words (an echo of an old hook or title)."""
+    A, B = _words(a), _words(b)
+    return bool(A and B) and len(A & B) / len(A | B) >= .45
+
+
+def choose(day, rot, rng, learned=None):
     recent_products = rot.get("recent_products", [])
     last = recent_products[-1] if recent_products else None
     # Alternate on-site and software, never repeat the last 2 products.
@@ -168,7 +179,9 @@ def choose(day, rot, rng):
     allowed = [p for p in sorted(side) if p in CONFIG.get("products", sorted(make.PRODUCTS)) and p not in recent_products[-2:]]
     product = rng.choice(allowed or sorted(set(make.PRODUCTS) - set(recent_products[-2:])))
     fmt = rng.choice(sorted(set(make.AD_FORMATS) - set(rot.get("recent_formats", [])[-3:])))
-    hook = rng.choice(sorted(set(HOOK_TYPES) - set(rot.get("recent_hooks", [])[-3:])))
+    hooks = sorted(set(HOOK_TYPES) - set(rot.get("recent_hooks", [])[-3:]))
+    hw = ((learned or {}).get("weights") or {}).get("hook_type") or {}
+    hook = rng.choice(hooks) if not hw or rng.random() < .25 else max(hooks, key=lambda h: hw.get(h, 0) + rng.random() * .1)
     used_kinds = [(sc.get("ui") or {}).get("kind") for s in recent_scripts(3) for sc in s.get("scenes", [])]
     SIG = ["zoom", "paths", "screen"]  # signature transformations: one per Reel, rotated
     sig = [k for k in SIG if k not in used_kinds] or SIG
@@ -180,7 +193,7 @@ def choose(day, rot, rng):
     hero = "core" if product in SOFTWARE else "shield" if product in ("cctv", "smart-home") else "rack"
     out = {"product": product, "format": fmt, "hook_type": hook, "look": look, "kinds": kinds[:3], "hero": hero}
     if FILM:
-        out["film"] = direction.pick(product, rot, rng)
+        out["film"] = direction.pick(product, rot, rng, learned)
     return out
 
 
@@ -265,6 +278,8 @@ THIS REEL (decided by code, follow exactly):
 {HOOK_RULES}
 
 {direction.prompt_block(d, pick['product'])}
+
+{pick.get('notes', '')}
 
 RECENT HOOK LINES (never reuse these openings or their angle):
 {chr(10).join('- ' + h for h in avoid_hooks) or '- none'}
@@ -375,6 +390,15 @@ def check(spec, rot, clips_ok, pick=None):
     """make.py's own rules, run without writing anything, plus card kinds and clip names."""
     if FILM and pick and pick.get("film"):
         direction.check(spec, pick["film"])
+        hook = str(spec["scenes"][0].get("say", ""))
+        old = next((h for h in pick.get("avoid", []) if too_close(hook, h)), None)
+        if old:
+            raise SystemExit(f"The hook \"{hook}\" repeats a recent hook (\"{old}\"). Open on a different risk with different words.")
+        for sc in spec["scenes"][:-1]:
+            t = re.sub(r"[*_|]", " ", str(sc.get("title", "")))
+            old = next((x for x in pick.get("old_titles", []) if len(_words(t)) >= 2 and too_close(t, x)), None)
+            if old:
+                raise SystemExit(f"Title \"{t.strip()}\" repeats a recent title (\"{old}\"). Write a new one.")
     make.check_formula(spec)
     make.check_ad(spec, rot)
     make.check_slop(spec)
@@ -431,7 +455,16 @@ def cmd_make(day, dry):
             return
     rot = json.load(open(ROTATION))
     rng = random.Random(f"zenstax-{day.isoformat()}")
-    pick = choose(day, rot, rng)
+    learned = None
+    if FILM:   # how people watched the last Reels (Instagram numbers matched to each Reel's scenes) steers this one
+        try:
+            learned = learn.run(sb, SCRIPTS, os.path.join(HERE, "learning.json"), os.path.join(ROOT, "docs/instagram/reel-analysis.md"))
+            print(f"  learn: {len(learned.get('reels', []))} film Reels measured, rules {json.dumps(learned.get('rules', {}))}", file=sys.stderr)
+        except Exception as e:
+            print(f"  learn: skipped ({type(e).__name__}: {e})", file=sys.stderr)
+    pick = choose(day, rot, rng, learned)
+    if learned:
+        pick["notes"] = learned.get("notes", "")
     clips = clip_options(pick["product"], rot)
     clips = []  # director Reels are fully drawn (UI + 3D), no stock footage
     if False:
@@ -441,7 +474,9 @@ def cmd_make(day, dry):
     clips_ok = [c["src"] for c in clips]
     perf = "" if dry else performance()
     avoid = [str(s["scenes"][0].get("say", "")) for s in recent_scripts(12) if s.get("scenes")]
-    print(f"  pick: {json.dumps(pick)}", file=sys.stderr)
+    pick["avoid"] = avoid
+    pick["old_titles"] = [re.sub(r"[*_|]", " ", str(sc.get("title", ""))).strip() for s in recent_scripts(8) for sc in s.get("scenes", []) if sc.get("title")]
+    print(f"  pick: {json.dumps({k: v for k, v in pick.items() if k not in ('avoid', 'old_titles', 'notes')})}", file=sys.stderr)
     feedback, spec, caption = "", None, ""
     rot_backup = open(ROTATION).read()
     for render_try in range(3):  # a render whose text doesn't fit (stills-first QA) goes back to Gemini to shorten

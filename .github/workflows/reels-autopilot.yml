@@ -79,6 +79,7 @@ jobs:
           git config user.name "ZenStax Reels autopilot"
           git config user.email "autopilot@zenstaxit.net"
           git add scripts/reels/scripts scripts/reels/rotation.json scripts/reels/voiceovers scripts/reels/footage/index.json
+          git add scripts/reels/learning.json docs/instagram/reel-analysis.md 2>/dev/null || true
           if [ -n "${REEL_IN_REPO:-}" ]; then git add -f public/reels/${{ steps.make.outputs.slug }}.*; fi
           git commit -q -m "Reels autopilot: ${{ steps.make.outputs.slug }}"
           # the renderer copied in from this repo is left unstaged on purpose: drop it before rebasing, and fail the job

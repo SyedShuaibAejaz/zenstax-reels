@@ -166,7 +166,7 @@ function statement(parent, title, box, opts = {}) {
   if (treat === "sweep") edge = el("div", "edge", parent);
   const rect = { x, y, w: wpx, h };
   const realWords = words.filter((w) => !w.dataset.space);
-  const st = { ty, rect, size, treat, lineEls, words: realWords, chars, caret, edge };
+  const st = { ty, rect, size, treat, lineEls, words: realWords, chars, caret, edge, fast: !!opts.fast };
   st.update = (lt, t0 = .05) => typeUpdate(st, lt - t0);
   return st;
 }
@@ -179,7 +179,7 @@ function typeUpdate(st, t) {
     const p = lineEls.map((_, i) => pg(t, i * .42, .6));
     const shift = p.reduce((s, u) => s + (1 - u), 0) * lh / 2;
     lineEls.forEach((l, i) => { l.style.transform = `translateY(${(1 - p[i]) * 100 + shift / lh * 100 * 0 }%)`; l.parentNode.style.transform = `translateY(${shift}px)`; l.parentNode.style.visibility = t >= i * .42 - .02 ? "visible" : "hidden"; });
-  } else if (treat === "cuton") words.forEach((w, i) => { const a = i * .16, u = pg(t, a, .3); w.style.opacity = t >= a ? 1 : 0; w.style.transform = `scale(${1.07 - .07 * u})`; w.style.transformOrigin = "50% 70%"; });
+  } else if (treat === "cuton") words.forEach((w, i) => { const a = i * (st.fast ? .07 : .16), u = pg(t, a, .3); w.style.opacity = t >= a ? 1 : 0; w.style.transform = `scale(${1.07 - .07 * u})`; w.style.transformOrigin = "50% 70%"; });
   else if (treat === "tint") words.forEach((w, i) => { const a = i * .13, u = pg(t, a + .2, .7, sm); w.style.opacity = t >= a ? 1 : 0;
     w.style.transform = `translateY(${(1 - pg(t, a, .45)) * .18}em)`; w.style.color = w.dataset.acc === "1" ? "" : `color-mix(in srgb, var(--ac) ${Math.round((1 - u) * 100)}%, var(--ink))`; });
   else if (treat === "scale") { const u = pg(t, 0, 1.15); const s = logz(2.6, 1, u); st.ty.style.transform = `scale(${s})`; st.ty.style.transformOrigin = "0% 50%"; st.ty.style.opacity = t >= 0 ? 1 : 0; }
@@ -595,7 +595,7 @@ function build() {
     else {
       if (L.kind !== "statement" && SUBJ[L.kind]) subj = SUBJ[L.kind](cam, sc.ui || {}, L.subj, i);
       if (sc.title) st = statement(cam, sc.title, L.type, { align: L.c === "solo" ? (F.align || "left") : "left", valign: L.c === "low" ? "bottom" : L.c === "top" ? "top" : "center",
-        scale: L.c === "solo" ? 1.25 : .94, treat: L.c === "solo" && i === 0 && F.opening === "scale" ? "scale" : undefined });
+        scale: L.c === "solo" ? 1.25 : .94, fast: i === 0 && !!F.hookTreat, treat: i === 0 && F.hookTreat ? F.hookTreat : L.c === "solo" && i === 0 && F.opening === "scale" ? "scale" : undefined });
     }
     const anchor = subj ? subj.anchor : st ? st.rect : { x: 340, y: 760, w: 400, h: 400 };
     layer.style.display = "none";
