@@ -1026,6 +1026,16 @@ def main(path):
         print("  dead frames: " + ", ".join(f"{float(a):.1f}s for {float(d):.1f}s" for a, d in zip(starts, frozen)) + " (fix: something must always move)", file=sys.stderr)
     else:
         print("  dead frames: none", file=sys.stderr)
+    # Film Reels: keep the Reel's own timeline (scene times, kinds, joins, on-screen motion) in its script, so learn.py
+    # can match Instagram's watch time to the scene people were on when they left.
+    if spec.get("style") == "film":
+        try:
+            import learn
+            spec["timeline"] = learn.timeline(spec, scenes, mp4)
+            json.dump(spec, open(path, "w"), indent=2, ensure_ascii=False)
+            print("  timeline: " + ", ".join(f"{s['kind']} {s['start']}-{s['end']}s motion {s['motion']}" for s in spec["timeline"]["scenes"]), file=sys.stderr)
+        except Exception as e:
+            print(f"  timeline: not saved ({e})", file=sys.stderr)
     # Cover: the hook scene once its title has landed.
     subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-ss", f"{min(2.2, scenes[0]['dur'] / 1000 - 0.4):.2f}", "-i", mp4, "-frames:v", "1", "-q:v", "3",
                     os.path.join(out_dir, f"{slug}.jpg")], check=True)

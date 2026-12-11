@@ -68,29 +68,50 @@ OFFERS = ["tag", "receipt", "stamp"]
 ENDINGS = ["rise", "draw", "drop"]
 
 
-def _fresh(options, recent, keep, rng):
-    """A random option not used in the last `keep` Reels (or the least recently used one if all were)."""
+import math
+
+W = {}   # learned weights per axis (learn.py), set by pick()
+
+
+def _fresh(options, recent, keep, rng, axis=None):
+    """An option not used in the last `keep` Reels, leaning toward what held viewers (learn.py) but still exploring."""
     pool = [o for o in options if o not in recent[-keep:]] or [o for o in options if o != (recent[-1] if recent else None)] or list(options)
-    return rng.choice(pool)
+    ws = W.get(axis) or {}
+    if not ws or rng.random() < .25:   # a quarter of the time, try anything fresh: new ideas need a chance to prove themselves
+        return rng.choice(pool)
+    p = [math.exp(4 * ws.get(o, 0)) for o in pool]
+    r, acc = rng.random() * sum(p), 0
+    for o, w in zip(pool, p):
+        acc += w
+        if r <= acc:
+            return o
+    return pool[-1]
 
 
-def pick(product, rot, rng):
-    """The direction for today's Reel. rot["recent_films"] holds the last directions (see remember())."""
+def pick(product, rot, rng, learned=None):
+    """The direction for today's Reel. rot["recent_films"] holds the last directions (see remember()); learned is learn.py's output."""
+    global W
+    learned = learned or {}
+    W = learned.get("weights") or {}
+    rules = learned.get("rules") or {}
     past = rot.get("recent_films", [])
     col = lambda k: [p.get(k) for p in past]
     concepts = [c for c in CONCEPTS if (c != "the-number" or product in NUMBER) and (c != "conversation" or "chat" in SUBJECTS[product])
                 and (c != "a-day" or "day" in SUBJECTS[product])]
-    concept = _fresh(concepts, col("concept"), 4, rng)
-    world = _fresh(WORLDS, [p.get("worlds", [None])[-1] for p in past], 2, rng)
+    concept = _fresh(concepts, col("concept"), 4, rng, "concept")
+    world = _fresh(WORLDS, [p.get("worlds", [None])[-1] for p in past], 2, rng, "world")
     used_joins = [j for p in past[-2:] for j in p.get("joins", [])[:3]]
     order = [j for j in JOINS if j not in used_joins and j != "cut"] + [j for j in JOINS if j in used_joins and j != "cut"]
     head, tail = order[:5], order[5:]
-    rng.shuffle(head)
+    jw = W.get("join") or {}
+    head.sort(key=lambda j: -(jw.get(j, 0) + rng.random() * .15))   # joins that held people first, shuffled a little
     joins = head + tail
     joins.insert(rng.randrange(1, 4), "cut")   # one hard cut, never first
-    subjects = SUBJECTS[product][:]
+    rest = set(rules.get("rest_subjects") or [])
+    subjects = [k for k in SUBJECTS[product] if k not in rest] or SUBJECTS[product][:]
     last = {k for p in past[-2:] for k in p.get("subjects", [])}
-    subjects = [s for s in subjects if s not in last] + [s for s in subjects if s in last]
+    sw = W.get("subject") or {}
+    subjects = sorted(subjects, key=lambda k: (k in last, -sw.get(k, 0)))
     short = subjects[:3]
     if concept == "a-day" and "day" not in short:
         short = ["day"] + short[:2]
@@ -106,21 +127,23 @@ def pick(product, rot, rng):
         "concept": concept,
         "worlds": ["mess", world] if concept == "before-after" else [world],
         "turn": 1 if concept == "before-after" else None,
-        "face": _fresh(FACES, col("face"), 1, rng),
-        "type": _fresh(TYPES, col("type"), 3, rng),
-        "camera": _fresh(CAMERAS, col("camera"), 2, rng),
+        "face": _fresh(FACES, col("face"), 1, rng, "face"),
+        "type": _fresh(TYPES, col("type"), 3, rng, "type"),
+        "camera": _fresh(CAMERAS, col("camera"), 2, rng, "camera"),
         "joins": joins,
         "comps": comps,
-        "offer": _fresh(OFFERS, col("offer"), 1, rng),
-        "ending": _fresh(ENDINGS, col("ending"), 1, rng),
+        "offer": _fresh(OFFERS, col("offer"), 1, rng, "offer"),
+        "ending": _fresh(ENDINGS, col("ending"), 1, rng, "ending"),
         "opening": rng.choice(["scale", None]),
         "align": rng.choice(["left", "center"]),
         "subjects": short,
+        "hookTreat": rules.get("hook_type"),            # when hooks lose people, the hook's words land at once
+        "rules": {k: rules[k] for k in ("hook_words", "max_words", "max_middle", "hook_first") if k in rules},
     }
 
 
 def remember(rot, direction):
-    rot["recent_films"] = (rot.get("recent_films", []) + [direction])[-8:]
+    rot["recent_films"] = (rot.get("recent_films", []) + [{k: v for k, v in direction.items() if k != "rules"}])[-8:]
 
 
 def prompt_block(direction, product):
@@ -148,6 +171,15 @@ def check(spec, direction):
     """Refuse a script that leaves its direction or would draw badly."""
     scenes = spec.get("scenes", [])
     mids = scenes[1:-2]
+    rules = direction.get("rules") or {}
+    if rules.get("hook_words") and len(str(scenes[0].get("say", "")).split()) > rules["hook_words"]:
+        raise SystemExit(f"The hook line has {len(str(scenes[0].get('say', '')).split())} words; recent Reels lost people in the hook, so keep it to {rules['hook_words']} or fewer.")
+    if rules.get("max_words") and sum(len(str(sc.get("say", "")).split()) for sc in scenes) > rules["max_words"]:
+        raise SystemExit(f"The voice is too long; people have been leaving mid-Reel, so keep it to {rules['max_words']} words or fewer.")
+    if rules.get("max_middle") and len(mids) > rules["max_middle"]:
+        raise SystemExit(f"Use at most {rules['max_middle']} middle scenes; people have been leaving mid-Reel.")
+    if rules.get("hook_first") and not (scenes[0].get("ui") or {}).get("kind") and not scenes[0].get("title"):
+        raise SystemExit("The hook needs a title on screen from the first frame.")
     allowed = set(direction["subjects"])
     seen = []
     for sc in mids:
