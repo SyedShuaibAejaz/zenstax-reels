@@ -154,7 +154,9 @@ def prompt_block(direction, product):
 - concept: {direction['concept']}: {CONCEPTS[direction['concept']]}
 {f'- the real number for this product: {num[0]} ({num[1]})' if direction['concept'] == 'the-number' and num else ''}
 - the middle scenes ("solution"/"show") use only these kinds, each at most once: {', '.join(kinds)}
-- the hook scene shows the cost: either a bare statement (no "ui") or one of: {', '.join(k for k in kinds if k not in ('number', 'statement'))}
+- the hook scene shows the cost: either a bare statement (no "ui") or one of: {', '.join(k for k in kinds if k not in ('number', 'statement'))},
+  and then a DIFFERENT kind from every middle scene (each kind appears once in the whole Reel)
+{f"- the hook line (the first scene's say) is {direction['rules']['hook_words']} words or fewer: recent Reels lost viewers in the first 3 seconds" if (direction.get('rules') or {}).get('hook_words') else ''}
 - the proof scene: "ui": {{"kind": "offer", "offer": a real price like "AED 199/month" or "Free site survey", "pills": [3-4 short true facts]}}
 - the cta scene: {{"beat": "cta", "end": {{"line": "Software. Data. Network. Security.", "cta": a share ask under 6 words, "url": "zenstaxit.net", "locations": "Ajman • Dubai • Sharjah"}}, "say": "..."}}
 
@@ -192,6 +194,8 @@ def check(spec, direction):
         seen.append(k)
         _shape(sc, ui)
     hook = scenes[0].get("ui") or {}
+    if hook.get("kind") in seen or (hook.get("kind") and hook["kind"] not in allowed and hook["kind"] != "statement"):
+        scenes[0].pop("ui", None); hook = {}   # repaired: the hook becomes a bare statement rather than repeat a scene
     if hook.get("kind") and hook["kind"] != "statement":
         if hook["kind"] not in allowed or hook["kind"] in seen:
             raise SystemExit(f"The hook's kind \"{hook['kind']}\" must be one of {', '.join(sorted(allowed))} and not repeat a middle scene's kind.")

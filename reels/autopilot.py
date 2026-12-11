@@ -275,7 +275,7 @@ THIS REEL (decided by code, follow exactly):
 - ad format: {pick['format']}
 - hook type: {pick['hook_type']}: {HOOK_TYPES[pick['hook_type']]}
 
-{HOOK_RULES}
+{HOOK_RULES.replace("6-12 words", f"6-{(d.get('rules') or {}).get('hook_words', 12)} words")}
 
 {direction.prompt_block(d, pick['product'])}
 
@@ -289,7 +289,7 @@ RECENT HOOK LINES (never reuse these openings or their angle):
 SHAPE: 4-6 scenes: hook, 1-3 middle scenes ("solution" or "show"), proof, cta.
 
 RULES (break one and the Reel is refused):
-- Voice ("say"): 55-80 words in total (hard limit 85), hook line 16 words max, each scene 24 words max. About 25-30 seconds.
+- Voice ("say"): 55-{(d.get('rules') or {}).get('max_words', 80)} words in total, the HOOK LINE {(d.get('rules') or {}).get('hook_words', 16)} WORDS MAX (count them), each scene 24 words max.
 - Every scene's "say" talks about what that scene shows; its title repeats the key word being said.
 - Real prices only (AED): websites from 999, CRM from 199/month (14-day free trial; 149 for the first 10 clients), real estate CRM 399/month,
   free site survey, free demo website. No other AED numbers. Numbers in "say" are words ("one ninety nine dirhams").
@@ -459,7 +459,7 @@ def cmd_make(day, dry):
     if FILM:   # how people watched the last Reels (Instagram numbers matched to each Reel's scenes) steers this one
         try:
             learned = learn.run(sb, SCRIPTS, os.path.join(HERE, "learning.json"), os.path.join(ROOT, "docs/instagram/reel-analysis.md"))
-            print(f"  learn: {len(learned.get('reels', []))} film Reels measured, rules {json.dumps(learned.get('rules', {}))}", file=sys.stderr)
+            print(f"  learn: {len(learned.get('reels', []))} Reels measured ({sum(1 for a in learned.get('reels', []) if a.get('seconds'))} with scene timelines), rules {json.dumps(learned.get('rules', {}))}", file=sys.stderr)
         except Exception as e:
             print(f"  learn: skipped ({type(e).__name__}: {e})", file=sys.stderr)
     pick = choose(day, rot, rng, learned)
@@ -480,7 +480,7 @@ def cmd_make(day, dry):
     feedback, spec, caption = "", None, ""
     rot_backup = open(ROTATION).read()
     for render_try in range(3):  # a render whose text doesn't fit (stills-first QA) goes back to Gemini to shorten
-        for attempt in range(CONFIG.get("attempts", 4)):
+        for attempt in range(CONFIG.get("attempts", 4) + (3 if FILM else 0)):
             out = gemini(prompt_for(pick, clips, perf, avoid, feedback))
             spec, caption = out.get("script") or {}, out.get("caption", "")
             spec.update({"formula": "director", "style": "film" if FILM else "director", "fps": 60, "product": pick["product"], "format": pick["format"], "pillar": "service"})
@@ -499,7 +499,7 @@ def cmd_make(day, dry):
                 continue
             break
         else:
-            raise SystemExit(f"No usable script after {CONFIG.get('attempts', 4)} attempts. Last problem: {feedback}")
+            raise SystemExit(f"No usable script after {CONFIG.get('attempts', 4) + (3 if FILM else 0)} attempts. Last problem: {feedback}")
         slug = re.sub(r"[^a-z0-9-]+", "-", str(spec.get("slug") or pick["product"]).lower()).strip("-")[:48] or pick["product"]
         if os.path.exists(os.path.join(SCRIPTS, f"{slug}.json")):
             slug = f"{slug}-{day.strftime('%m%d')}"
