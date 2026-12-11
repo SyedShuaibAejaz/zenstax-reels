@@ -303,15 +303,22 @@ def check_ad_formula(spec):
 DIRECTOR_UI = {"alerts", "workflow", "bento", "chat", "checklist", "dashboard", "zoom", "paths", "screen", "core", "rack", "shield"}
 
 
+# "film" style (film.html, Dec 2026): the same beats, drawn by a direction engine; each scene shows a statement or one
+# subject drawn as real interface. autopilot.py gives every Reel its own concept, world, type, camera and joins.
+FILM_UI = {"statement", "notices", "chat", "pipeline", "site", "coverage", "lens", "controls", "cabinet", "flow", "number",
+           "checklist", "day", "compare", "offer"}
+
+
 def check_director_formula(spec):
     beats = [sc.get("beat") for sc in spec["scenes"]]
     mid = beats[1:-2]
     if not (4 <= len(beats) <= 6 and beats[0] == "hook" and beats[-2:] == ["proof", "cta"] and all(b in ("solution", "show") for b in mid)):
         raise SystemExit("A director Reel is: hook -> 1 to 3 of (solution, show) -> proof -> cta.\nGot:\n  " + " -> ".join(str(b) for b in beats))
+    kinds = FILM_UI if spec.get("style") == "film" else DIRECTOR_UI
     for sc in spec["scenes"][1:-2]:
         k = (sc.get("ui") or {}).get("kind")
-        if k not in DIRECTOR_UI:
-            raise SystemExit(f"Scene \"{sc.get('title')}\" needs \"ui\": {{\"kind\": one of {', '.join(sorted(DIRECTOR_UI))}, ...}}.")
+        if k not in kinds:
+            raise SystemExit(f"Scene \"{sc.get('title')}\" needs \"ui\": {{\"kind\": one of {', '.join(sorted(kinds))}, ...}}.")
     if not (spec["scenes"][-2].get("ui") or {}).get("pills"):
         raise SystemExit("The proof scene needs \"ui\": {\"kind\": \"proof\", \"offer\": \"AED 199/month\" or a free offer, \"pills\": [2-4 short facts]}.")
     if not spec["scenes"][-1].get("end"):
@@ -726,6 +733,9 @@ def layout(spec, lines, gaps, grid):
         if sc.get("ui"):  # director scenes: UI pieces and 3D heroes need time to assemble and be read
             k = sc["ui"].get("kind")
             need = 5.0 if k in ("core", "rack", "shield") else 4.2 if k in ("zoom", "paths", "screen") else 3.6 if k in ("workflow", "bento") else 3.0
+            if spec.get("style") == "film":  # film subjects tell a small story (a drag, a cascade, coverage filling in)
+                need = {"statement": 2.2, "number": 2.8, "offer": 3.4, "pipeline": 3.6, "site": 3.8, "coverage": 3.8, "lens": 3.8,
+                        "cabinet": 3.8, "compare": 3.4, "chat": 3.6, "day": 3.6}.get(k, 3.2)
         hold = max(0.0, need - len(a) / SR)
         starts.append(t)
         beat_next = sc_list[i + 1].get("beat") if i + 1 < n else None
@@ -959,7 +969,8 @@ def main(path):
         reel_json = os.path.join(tmp, "reel.json")
         clips = os.path.join(tmp, "clips")
         cut_clips(scenes, clips)
-        json.dump({"style": spec.get("style", "ad"), "look": spec.get("look", "studio"), "vo": spec.get("vo"), "fps": spec.get("fps"), "scenes": scenes}, open(reel_json, "w"))
+        json.dump({"style": spec.get("style", "ad"), "look": spec.get("look", "studio"), "vo": spec.get("vo"), "fps": spec.get("fps"), "slug": slug,
+                   "film": spec.get("film"), "scenes": scenes}, open(reel_json, "w"))
         vwav, mwav, silent = (os.path.join(tmp, n) for n in ("voice.wav", "music.wav", "silent.mp4"))
         sf.write(vwav, voice_track, SR)
         keep = os.environ.get("REEL_KEEP_AUDIO")  # folder to keep voice.wav and music.wav in, to check the mix

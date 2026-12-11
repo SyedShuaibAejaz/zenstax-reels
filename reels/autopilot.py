@@ -30,6 +30,8 @@ DUBAI = dt.timezone(dt.timedelta(hours=4))
 
 sys.path.insert(0, HERE)
 import make  # noqa: E402  (its checks are the single source of the rules)
+import direction  # noqa: E402  (film Reels: a new direction for every Reel)
+FILM = CONFIG.get("engine", "film") == "film"
 
 # How the first line grabs attention. Rotated so no two Reels in a row open the same way.
 HOOK_TYPES = {
@@ -176,7 +178,10 @@ def choose(day, rot, rng):
     rot_copy = json.loads(json.dumps(rot))
     look = make.pick_look(rot_copy)
     hero = "core" if product in SOFTWARE else "shield" if product in ("cctv", "smart-home") else "rack"
-    return {"product": product, "format": fmt, "hook_type": hook, "look": look, "kinds": kinds[:3], "hero": hero}
+    out = {"product": product, "format": fmt, "hook_type": hook, "look": look, "kinds": kinds[:3], "hero": hero}
+    if FILM:
+        out["film"] = direction.pick(product, rot, rng)
+    return out
 
 
 def clip_options(product, rot):
@@ -245,7 +250,57 @@ def gemini(prompt):
     raise SystemExit(f"Gemini failed on every model ({last}).")
 
 
+def film_prompt(pick, perf, avoid_hooks, feedback):
+    d = pick["film"]
+    return f"""You write one Instagram Reel ad for ZenStax (UAE: IT, network/CCTV/smart home installs, websites, CRM, automation).
+A motion engine draws it: every scene is either a big statement or ONE piece of real interface (a notification pile, a chat,
+a pipeline, a floor plan...) built step by step. You write the words and fill the interface. It must feel fresh: a different
+story and angle from recent Reels.
+
+THIS REEL (decided by code, follow exactly):
+- product: {pick['product']}
+- ad format: {pick['format']}
+- hook type: {pick['hook_type']}: {HOOK_TYPES[pick['hook_type']]}
+
+{HOOK_RULES}
+
+{direction.prompt_block(d, pick['product'])}
+
+RECENT HOOK LINES (never reuse these openings or their angle):
+{chr(10).join('- ' + h for h in avoid_hooks) or '- none'}
+
+{perf}
+
+SHAPE: 4-6 scenes: hook, 1-3 middle scenes ("solution" or "show"), proof, cta.
+
+RULES (break one and the Reel is refused):
+- Voice ("say"): 55-80 words in total (hard limit 85), hook line 16 words max, each scene 24 words max. About 25-30 seconds.
+- Every scene's "say" talks about what that scene shows; its title repeats the key word being said.
+- Real prices only (AED): websites from 999, CRM from 199/month (14-day free trial; 149 for the first 10 clients), real estate CRM 399/month,
+  free site survey, free demo website. No other AED numbers. Numbers in "say" are words ("one ninety nine dirhams").
+- Never invent clients, results, statistics, reviews or laws. Never say SIRA/police approved: CCTV is "installed under our licensed partner's approval".
+  No access control. WhatsApp add-on and ERP are coming soon (don't sell them).
+- Sound like a real person: no em dashes, no exclamation marks, no hype words (unlock, seamless, elevate, game-changer, revolutionary, cutting-edge...).
+
+COMPANY PLAYBOOK (facts and what may never be claimed):
+{read('docs/company/playbook.md', 7000)}
+
+VOICE:
+{read('docs/instagram/voice.md', 3000)}
+
+EXAMPLE (only the JSON shape; this Reel has its own concept, kinds, angle and words):
+{direction.example()}
+
+{('YOUR LAST ATTEMPT WAS REFUSED. Fix exactly this and return the whole thing again:' + chr(10) + feedback) if feedback else ''}
+
+Return JSON only: {{"script": {{"slug": "lowercase-with-dashes", "formula": "director", "style": "film", "format": "{pick['format']}",
+"product": "{pick['product']}", "concept": "one sentence", "pillar": "service", "scenes": [...]}},
+"caption": "Instagram caption with line breaks: first line under 125 characters that hooks with something concrete, a blank line, 2-4 short lines of body (use digits for prices, e.g. AED 399), a blank line, one ask to share it (e.g. \"Send this to whoever handles your office IT.\" or \"Tag a broker who needs this.\"), a blank line, then exactly 3 hashtags on the last line. No em dashes."}}"""
+
+
 def prompt_for(pick, clips, perf, avoid_hooks, feedback):
+    if FILM:
+        return film_prompt(pick, perf, avoid_hooks, feedback)
     ex = json.load(open(os.path.join(HERE, "examples/director-crm.json")))
     return f"""You write one Instagram Reel ad for ZenStax (UAE: IT, network/CCTV/smart home installs, websites, CRM, automation).
 It is rendered by a motion-design engine: obsidian background, one glass card that morphs between scenes, springy UI, and a
@@ -316,13 +371,25 @@ def lint_caption(text):
     return "\n".join(problems)
 
 
-def check(spec, rot, clips_ok):
+def check(spec, rot, clips_ok, pick=None):
     """make.py's own rules, run without writing anything, plus card kinds and clip names."""
+    if FILM and pick and pick.get("film"):
+        direction.check(spec, pick["film"])
     make.check_formula(spec)
     make.check_ad(spec, rot)
     make.check_slop(spec)
     make.check_length(spec)
     make.check_clips(spec, rot)
+    if FILM:
+        words = sum(len(str(sc.get("say", "")).split()) for sc in spec["scenes"])
+        if words > CONFIG.get("max_words", 85):
+            raise SystemExit(f"Too long: the voice has {words} words; keep it to {CONFIG.get('max_words', 85)} or fewer. Cut words, not scenes.")
+        pills = (spec["scenes"][-2].get("ui") or {}).get("pills") or []
+        if len(pills) < 3:
+            raise SystemExit("The proof scene needs 3 or 4 pills (short true facts like \"14-day free trial\", \"Fixed price\", \"Same week\").")
+        if re.search(r"(?i)\b(real|proven|guaranteed) results\b", json.dumps(spec)):
+            raise SystemExit("Don't promise \"real/proven results\": ZenStax has no results to show yet. Say what it does instead.")
+        return
     words = sum(len(str(sc.get("say", "")).split()) for sc in spec["scenes"])
     if words > CONFIG.get("max_words", 85):
         raise SystemExit(f"Too long: the voice has {words} words; keep it to {CONFIG.get('max_words', 85)} or fewer. Cut words, not scenes.")
@@ -381,9 +448,11 @@ def cmd_make(day, dry):
         for attempt in range(CONFIG.get("attempts", 4)):
             out = gemini(prompt_for(pick, clips, perf, avoid, feedback))
             spec, caption = out.get("script") or {}, out.get("caption", "")
-            spec.update({"formula": "director", "style": "director", "fps": 60, "product": pick["product"], "format": pick["format"], "pillar": "service"})
+            spec.update({"formula": "director", "style": "film" if FILM else "director", "fps": 60, "product": pick["product"], "format": pick["format"], "pillar": "service"})
+            if FILM:
+                spec["film"] = pick["film"]
             try:
-                check(spec, rot, clips_ok)
+                check(spec, rot, clips_ok, pick)
             except SystemExit as e:
                 feedback = str(e)
                 print(f"  attempt {attempt + 1}: refused: {feedback[:200]}", file=sys.stderr)
@@ -424,12 +493,15 @@ def cmd_make(day, dry):
                 os.remove(f)
     rot = json.load(open(ROTATION))  # make.py moved voice/music/look/product/format on
     rot["recent_hooks"] = (rot.get("recent_hooks", []) + [pick["hook_type"]])[-6:]
+    if FILM:
+        direction.remember(rot, pick["film"])
     json.dump(rot, open(ROTATION, "w"), indent=2)
     mp4 = os.path.join(ROOT, "public/reels", f"{slug}.mp4")
     secs = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", mp4], capture_output=True, text=True).stdout or 0)
     if not 12 <= secs <= 45:
         raise SystemExit(f"Rendered Reel is {secs:.1f}s; expected 12-45s. Not scheduling it.")
-    print(json.dumps({"slug": slug, "seconds": round(secs, 1), "look": pick["look"], "product": pick["product"]}))
+    print(json.dumps({"slug": slug, "seconds": round(secs, 1), "look": pick["look"], "product": pick["product"],
+                      **({"concept": pick["film"]["concept"], "world": pick["film"]["worlds"][-1], "type": pick["film"]["type"]} if FILM else {})}))
     if os.environ.get("GITHUB_OUTPUT"):
         open(os.environ["GITHUB_OUTPUT"], "a").write(f"slug={slug}\n")
 

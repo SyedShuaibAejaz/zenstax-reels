@@ -46,7 +46,7 @@ if (reel.style === "director" && !reel.bakeMode && !process.env.REEL_NO_BAKE) {
   }
 }
 
-const template = reel.style === "director" ? "director.html" : reel.style === "motion" ? "template.html" : reel.style === "real" ? "real.html" : reel.style === "space3d" ? "space.html" : "ad.html";
+const template = reel.style === "film" ? "film.html" : reel.style === "director" ? "director.html" : reel.style === "motion" ? "template.html" : reel.style === "real" ? "real.html" : reel.style === "space3d" ? "space.html" : "ad.html";
 const html = readFileSync(join(here, template), "utf8")
   .replace("</style>", `${fonts}</style>`)
   .replace("<script>", `<script>window.REEL=${JSON.stringify(reel)};</script><script>`);
@@ -86,7 +86,19 @@ if (qa.length) {
   console.error("  QA: " + qa.join(" | "));
   if (process.env.REEL_QA_OUT) writeFileSync(process.env.REEL_QA_OUT, qa.join("\n"));
   if (process.env.REEL_QA_STRICT) { await browser.close(); process.exit(3); }
-} else if (reel.style === "director") console.error("  QA: all text fits");
+} else if (reel.style === "director" || reel.style === "film") console.error("  QA: all text fits");
+// Stills only (REEL_STILLS="0.5,2,4.25" seconds, REEL_STILLS_DIR=folder): look at chosen moments without a full render.
+if (process.env.REEL_STILLS) {
+  const { mkdirSync } = await import("node:fs");
+  const dir = process.env.REEL_STILLS_DIR || "stills"; mkdirSync(dir, { recursive: true });
+  for (const s of process.env.REEL_STILLS.split(",").map(Number)) {
+    await page.evaluate((ms) => window.setTime(ms), s * 1000);
+    writeFileSync(join(dir, `${s.toFixed(2).padStart(6, "0")}.jpg`), await page.screenshot({ type: "jpeg", quality: 85 }));
+  }
+  await browser.close();
+  console.log(JSON.stringify({ stills: dir, seconds: total / 1000 }));
+  process.exit(0);
+}
 // Sound cues (whooshes on cuts, pops on UI landings) for make.py to mix, director style.
 if (process.env.REEL_CUES_OUT) writeFileSync(process.env.REEL_CUES_OUT, JSON.stringify(await page.evaluate(() => (window.CUES ? window.CUES() : []))));
 
@@ -96,7 +108,7 @@ if (process.env.REEL_CUES_OUT) writeFileSync(process.env.REEL_CUES_OUT, JSON.str
 // left double images on fast moves.
 // space.html blurs inside the page (8 sub-frames per frame in WebGL), and pass 1 of the space style is a flat source:
 // both render one snapshot per frame here.
-const SUB = reel.style === "space3d" || process.env.REEL_FRAMES_OUT ? 1 : Math.max(1, +(process.env.REEL_SUBFRAMES ?? (reel.style === "director" ? 2 : 4)));  // director: 2 snapshots per 60fps frame (=120 samples/s over a 180-degree shutter) is real blur without ghosting; 4 took 40 min
+const SUB = reel.style === "space3d" || process.env.REEL_FRAMES_OUT ? 1 : Math.max(1, +(process.env.REEL_SUBFRAMES ?? (reel.style === "director" || reel.style === "film" ? 2 : 4)));  // director: 2 snapshots per 60fps frame (=120 samples/s over a 180-degree shutter) is real blur without ghosting; 4 took 40 min
 const SHUTTER = +(process.env.REEL_SHUTTER ?? 180);
 // Frames go to numbered files, then ffmpeg encodes them: piping JPEGs straight into ffmpeg dropped about 7% of
 // frames (the video came out shorter than the voice, and -shortest then cut the CTA line).
